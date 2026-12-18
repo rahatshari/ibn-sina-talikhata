@@ -13,7 +13,6 @@ import {
   doc,
   getDoc,
   getDocs,
-  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -389,28 +388,69 @@ export function useTallyStore() {
         await updateDoc(userRef, profilePayload);
       }
 
-      // Seed initial 55 Ibn Sina products for new cloud account if empty (fetch only 1 doc to verify existence quickly)
+      // Seed or migrate cloud product catalog (retiring legacy 55-item sheet IDs and adding the 411 stock-sheet products)
       const productsRef = collection(db, 'users', targetUser.uid, 'products');
+      const migrationKey = `ibn_sina_cloud_catalog_v2_${targetUser.uid}`;
       const existingProductsSnap = await getDocs(
-        query(productsRef, where('ownerId', '==', targetUser.uid), limit(1)),
+        query(productsRef, where('ownerId', '==', targetUser.uid)),
       );
-      if (existingProductsSnap.empty) {
-        const batch = writeBatch(db);
-        for (const prod of INITIAL_IBN_SINA_PRODUCTS) {
-          const prodId = sanitizeId(prod.id);
-          batch.set(doc(db, 'users', targetUser.uid, 'products', prodId), {
-            id: prodId,
-            ownerId: targetUser.uid,
-            name: clampStr(prod.name, 100),
-            tier: prod.tier,
-            boxPrice: roundCurrency(prod.boxPrice),
-            packInfo: clampStr(prod.packInfo, 60),
-            active: prod.active,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+      const existingIds = new Set(existingProductsSnap.docs.map((d) => d.id));
+      const legacyToDelete = LEGACY_IBN_SINA_PRODUCT_IDS.filter((id) => existingIds.has(id));
+      const hasAnyNewCatalogProduct = INITIAL_IBN_SINA_PRODUCTS.some((prod) =>
+        existingIds.has(sanitizeId(prod.id)),
+      );
+      let alreadyMigrated = false;
+      try {
+        alreadyMigrated = localStorage.getItem(migrationKey) === '1';
+      } catch {
+        alreadyMigrated = false;
+      }
+
+      const needsCatalogMigration =
+        existingIds.size === 0 ||
+        legacyToDelete.length > 0 ||
+        (!hasAnyNewCatalogProduct && !alreadyMigrated);
+
+      if (needsCatalogMigration) {
+        type BatchOp =
+          | { kind: 'delete'; id: string }
+          | { kind: 'create'; prod: Product };
+        const ops: BatchOp[] = [
+          ...legacyToDelete.map((id) => ({ kind: 'delete' as const, id })),
+          ...INITIAL_IBN_SINA_PRODUCTS.filter((prod) => !existingIds.has(sanitizeId(prod.id))).map(
+            (prod) => ({ kind: 'create' as const, prod }),
+          ),
+        ];
+
+        const CHUNK_SIZE = 400;
+        for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+          const chunk = ops.slice(i, i + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          for (const op of chunk) {
+            if (op.kind === 'delete') {
+              batch.delete(doc(db, 'users', targetUser.uid, 'products', op.id));
+            } else {
+              const prodId = sanitizeId(op.prod.id);
+              batch.set(doc(db, 'users', targetUser.uid, 'products', prodId), {
+                id: prodId,
+                ownerId: targetUser.uid,
+                name: clampStr(op.prod.name, 100),
+                tier: op.prod.tier,
+                boxPrice: roundCurrency(op.prod.boxPrice),
+                packInfo: clampStr(op.prod.packInfo, 60),
+                active: op.prod.active,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+          await batch.commit();
         }
-        await batch.commit();
+      }
+      try {
+        localStorage.setItem(migrationKey, '1');
+      } catch {
+        // Ignore storage quota errors
       }
       needsBootstrapRef.current = null;
     } catch (err) {
