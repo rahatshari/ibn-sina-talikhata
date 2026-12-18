@@ -158,11 +158,13 @@ export function NewSaleView({
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return products.filter((p) => {
-      if (tierFilter !== 'All' && p.tier !== tierFilter) return false;
-      if (!q) return true;
-      return p.name.toLowerCase().includes(q) || p.tier.toLowerCase().includes(q);
-    });
+    return products
+      .filter((p) => {
+        if (tierFilter !== 'All' && p.tier !== tierFilter) return false;
+        if (!q) return true;
+        return p.name.toLowerCase().includes(q) || p.tier.toLowerCase().includes(q);
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base', numeric: true }));
   }, [products, searchQuery, tierFilter]);
 
   const computedItems = useMemo(

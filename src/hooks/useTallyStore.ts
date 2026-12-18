@@ -648,17 +648,19 @@ export function useTallyStore() {
       query(collection(db, productsPath), where('ownerId', '==', uid)),
       { includeMetadataChanges: true },
       (snap) => {
-        const list = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: String(data.id || d.id),
-            name: String(data.name || ''),
-            tier: data.tier as ProductTier,
-            boxPrice: Number(data.boxPrice || 0),
-            packInfo: String(data.packInfo || '1 Box'),
-            active: Boolean(data.active ?? true),
-          } satisfies Product;
-        });
+        const list = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: String(data.id || d.id),
+              name: String(data.name || ''),
+              tier: data.tier as ProductTier,
+              boxPrice: Number(data.boxPrice || 0),
+              packInfo: String(data.packInfo || '1 Box'),
+              active: Boolean(data.active ?? true),
+            } satisfies Product;
+          })
+          .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base', numeric: true }));
         setCloudState((prev) => ({
           ...prev,
           products: list.length > 0 ? list : INITIAL_IBN_SINA_PRODUCTS,
