@@ -1,14 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
-  CalendarDays,
-  Check,
   CheckCircle2,
+  ChevronRight,
   Cloud,
   CloudOff,
   Download,
   FolderDown,
-  Hash,
   LayoutDashboard,
   LogIn,
   LogOut,
@@ -16,9 +14,9 @@ import {
   Package,
   Plus,
   RefreshCw,
+  Settings,
   Smartphone,
   Store,
-  Type,
   UserCircle2,
 } from 'lucide-react';
 import { AccountModal } from './components/AccountModal';
@@ -35,6 +33,7 @@ import { NewSaleView } from './components/NewSaleView';
 import { ProductsView } from './components/ProductsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ReportsView } from './components/ReportsView';
+import { SettingsModal } from './components/SettingsModal';
 import { ShopkeepersView } from './components/ShopkeepersView';
 import { UpdateCenterModal } from './components/UpdateCenterModal';
 import { useAppUpdater } from './hooks/useAppUpdater';
@@ -48,14 +47,12 @@ import {
   type KpiPeriodMode,
 } from './utils/ledger';
 import { NumeralProvider, useNumeralMode } from './utils/NumeralContext';
-import type { NumeralMode } from './utils/numberFormat';
 import {
   resolveBackNavigation,
   type AppView,
   type LedgerOrigin,
 } from './utils/navigation';
 import {
-  APP_FONT_OPTIONS,
   applyAppFont,
   loadSavedFontId,
   saveAndApplyAppFont,
@@ -98,6 +95,7 @@ function AppContent() {
   const [editingPayment, setEditingPayment] = useState<PaymentRecord | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [dismissedUpdateTag, setDismissedUpdateTag] = useState<string | null>(null);
   const [productModalState, setProductModalState] = useState<{
@@ -220,6 +218,8 @@ function AppContent() {
       setProductModalState({ open: false, editing: null });
     } else if (updateModalOpen) {
       setUpdateModalOpen(false);
+    } else if (settingsModalOpen) {
+      setSettingsModalOpen(false);
     } else if (accountModalOpen) {
       setAccountModalOpen(false);
     }
@@ -241,6 +241,7 @@ function AppContent() {
         shopModalState.open ||
         productModalState.open ||
         updateModalOpen ||
+        settingsModalOpen ||
         accountModalOpen,
     );
 
@@ -455,32 +456,8 @@ function AppContent() {
                 <div
                   role="menu"
                   aria-label="অতিরিক্ত অপশন মেনু"
-                  className="absolute right-0 mt-2.5 w-[min(92vw,350px)] max-h-[82vh] overflow-y-auto origin-top-right rounded-[28px] border border-[#DCE7DF] bg-[#FFFFFF] p-2.5 shadow-2xl z-40"
+                  className="absolute right-0 mt-2 w-[264px] max-w-[calc(100vw-24px)] origin-top-right rounded-2xl border border-[#DCE7DF] bg-[#FFFFFF] py-1.5 shadow-xl z-40"
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setUpdateModalOpen(true);
-                    }}
-                    className="flex w-full min-h-[50px] items-center justify-between gap-2.5 rounded-2xl px-4 py-3 text-left text-base font-semibold text-[#171D19] transition-colors hover:bg-[#ECF3ED]"
-                  >
-                    <span className="flex items-center gap-3 whitespace-nowrap">
-                      <FolderDown className="h-5 w-5 text-[#006B47] shrink-0" />
-                      <span>ডাউনলোড ও আপডেট</span>
-                    </span>
-                    {updater.updateAvailable ? (
-                      <span className="rounded-full bg-[#CBEAD6] px-2.5 py-0.5 text-xs font-bold text-[#002114] whitespace-nowrap shrink-0">
-                        নতুন আপডেট
-                      </span>
-                    ) : (
-                      <span className="text-xs font-mono-num font-medium text-[#404943] whitespace-nowrap shrink-0">
-                        v{formatCount(updater.installedVersion, numeralMode)}
-                      </span>
-                    )}
-                  </button>
-
                   <button
                     type="button"
                     role="menuitem"
@@ -488,18 +465,19 @@ function AppContent() {
                       setMenuOpen(false);
                       setAccountModalOpen(true);
                     }}
-                    className="flex w-full min-h-[50px] items-center justify-between gap-2.5 rounded-2xl px-4 py-3 text-left text-base font-semibold text-[#171D19] transition-colors hover:bg-[#ECF3ED]"
+                    className="flex w-full min-h-[46px] items-center justify-between gap-2.5 px-4 py-2.5 text-left text-[15px] font-medium text-[#171D19] transition-colors hover:bg-[#F5FAF6]"
                   >
                     <span className="flex items-center gap-3 min-w-0">
                       {store.user ? (
-                        <Cloud className="h-5 w-5 text-[#006B47] shrink-0" />
+                        <Cloud className="h-[18px] w-[18px] text-[#006B47] shrink-0" />
                       ) : (
-                        <LogIn className="h-5 w-5 text-[#006B47] shrink-0" />
+                        <LogIn className="h-[18px] w-[18px] text-[#006B47] shrink-0" />
                       )}
                       <span className="truncate">
-                        {store.user ? 'অ্যাকাউন্ট ও ক্লাউড সিঙ্ক' : 'জিমেইল লগইন করুন'}
+                        {store.user ? 'অ্যাকাউন্ট ও ক্লাউড সিঙ্ক' : 'জিমেইল লগইন'}
                       </span>
                     </span>
+                    <ChevronRight className="h-4 w-4 text-[#707972] shrink-0" />
                   </button>
 
                   <button
@@ -509,165 +487,65 @@ function AppContent() {
                       setMenuOpen(false);
                       handleSelectNav('reports');
                     }}
-                    className="flex w-full min-h-[50px] items-center gap-3 rounded-2xl px-4 py-3 text-left text-base font-semibold text-[#171D19] transition-colors hover:bg-[#ECF3ED]"
+                    className="flex w-full min-h-[46px] items-center justify-between gap-2.5 px-4 py-2.5 text-left text-[15px] font-medium text-[#171D19] transition-colors hover:bg-[#F5FAF6]"
                   >
-                    <BarChart3 className="h-5 w-5 text-[#404943] shrink-0" />
-                    <span>ডাটা ব্যাকআপ ও রিপোর্ট</span>
+                    <span className="flex items-center gap-3 min-w-0">
+                      <BarChart3 className="h-[18px] w-[18px] text-[#404943] shrink-0" />
+                      <span className="truncate">ডাটা ব্যাকআপ ও রিপোর্ট</span>
+                    </span>
+                    <ChevronRight className="h-4 w-4 text-[#707972] shrink-0" />
                   </button>
 
-                  <div className="my-2 border-t border-[#DCE7DF]" />
-                  <div className="px-3 py-2" data-testid="menu-kpi-period-section">
-                    <div className="mb-2.5 flex items-center gap-2 text-sm font-bold text-[#404943]">
-                      <CalendarDays className="h-4 w-4 text-[#006B47]" />
-                      <span>ড্যাশবোর্ড হিসাবের ধরন</span>
-                    </div>
-                    <div className="grid grid-cols-1 gap-2">
-                      {(
-                        [
-                          {
-                            id: 'all' as const,
-                            label: 'সর্বমোট হিসাব',
-                            desc: 'শুরু থেকে মোট বিক্রি ও আদায়',
-                          },
-                          {
-                            id: 'monthly' as const,
-                            label: 'মাসিক হিসাব',
-                            desc: 'নির্বাচিত মাসের বিক্রি ও আদায়',
-                          },
-                        ] as const
-                      ).map((option) => {
-                        const active = periodMode === option.id;
-                        return (
-                          <button
-                            key={option.id}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={active}
-                            data-testid={`menu-kpi-mode-${option.id}`}
-                            onClick={() => {
-                              handleSelectPeriodMode(option.id);
-                              setMenuOpen(false);
-                            }}
-                            className={`flex w-full min-h-[52px] items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-left transition-colors ${
-                              active
-                                ? 'bg-[#CBEAD6] font-bold text-[#002114]'
-                                : 'bg-[#F5FAF6] text-[#171D19] hover:bg-[#ECF3ED]'
-                            }`}
-                          >
-                            <span className="min-w-0">
-                              <span className="block text-[15px] leading-snug">{option.label}</span>
-                              <span className="block text-xs font-normal text-[#404943]">
-                                {option.desc}
-                              </span>
-                            </span>
-                            {active ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[#006B47] px-2.5 py-0.5 text-xs font-bold text-white shrink-0">
-                                <Check className="h-3.5 w-3.5" />
-                                চালু
-                              </span>
-                            ) : (
-                              <span className="text-xs font-semibold text-[#707972] shrink-0">
-                                বন্ধ
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="menu-open-settings"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setSettingsModalOpen(true);
+                    }}
+                    className="flex w-full min-h-[46px] items-center justify-between gap-2.5 px-4 py-2.5 text-left text-[15px] font-medium text-[#171D19] transition-colors hover:bg-[#F5FAF6]"
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <Settings className="h-[18px] w-[18px] text-[#404943] shrink-0" />
+                      <span className="truncate">সেটিংস</span>
+                    </span>
+                    <ChevronRight className="h-4 w-4 text-[#707972] shrink-0" />
+                  </button>
 
-                  <div className="my-2 border-t border-[#DCE7DF]" />
-                  <div className="px-3 py-2" data-testid="menu-numeral-mode-section">
-                    <div className="mb-2.5 flex items-center gap-2 text-sm font-bold text-[#404943]">
-                      <Hash className="h-4 w-4 text-[#006B47]" />
-                      <span>সংখ্যার ভাষা</span>
-                    </div>
-                    <div className="grid grid-cols-1 gap-1.5">
-                      {(
-                        [
-                          {
-                            id: 'en' as NumeralMode,
-                            label: 'ইংরেজি সংখ্যা (0, 1, 2)',
-                            sample: '৳1,250 · 24 বক্স',
-                          },
-                          {
-                            id: 'bn' as NumeralMode,
-                            label: 'বাংলা সংখ্যা (০, ১, ২)',
-                            sample: '৳১,২৫০ · ২৪ বক্স',
-                          },
-                        ] as const
-                      ).map((option) => {
-                        const active = numeralMode === option.id;
-                        return (
-                          <button
-                            key={option.id}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={active}
-                            data-testid={`menu-numeral-mode-${option.id}`}
-                            onClick={() => {
-                              setNumeralMode(option.id);
-                              setMenuOpen(false);
-                            }}
-                            className={`flex w-full min-h-[48px] items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-left transition-colors ${
-                              active
-                                ? 'bg-[#CBEAD6] font-bold text-[#002114]'
-                                : 'bg-[#F5FAF6] text-[#171D19] hover:bg-[#ECF3ED]'
-                            }`}
-                          >
-                            <span className="min-w-0">
-                              <span className="block text-[15px] leading-snug">{option.label}</span>
-                              <span className="block text-xs font-normal font-mono-num text-[#404943]">
-                                {option.sample}
-                              </span>
-                            </span>
-                            {active && <Check className="h-4 w-4 text-[#006B47] shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  <div className="my-1.5 border-t border-[#ECF3ED]" />
 
-                  <div className="my-2 border-t border-[#DCE7DF]" />
-                  <div className="px-3 py-2">
-                    <div className="mb-2.5 flex items-center gap-2 text-sm font-bold text-[#404943]">
-                      <Type className="h-4 w-4 text-[#006B47]" />
-                      <span>লেখার ফন্ট পরিবর্তন</span>
-                    </div>
-                    <div className="grid grid-cols-1 gap-1.5">
-                      {APP_FONT_OPTIONS.map((font) => {
-                        const active = selectedFontId === font.id;
-                        return (
-                          <button
-                            key={font.id}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={active}
-                            onClick={() => {
-                              setSelectedFontId(font.id);
-                              saveAndApplyAppFont(font.id);
-                            }}
-                            style={{ fontFamily: font.fontFamily }}
-                            className={`flex w-full min-h-[46px] items-center justify-between rounded-2xl px-3.5 py-2.5 text-[15px] transition-colors ${
-                              active
-                                ? 'bg-[#CBEAD6] font-bold text-[#002114]'
-                                : 'text-[#171D19] hover:bg-[#ECF3ED]'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2">
-                              <span>{font.label}</span>
-                              <span className="text-xs text-[#404943]">({font.sample})</span>
-                            </span>
-                            {active && <Check className="h-4 w-4 text-[#006B47] shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setUpdateModalOpen(true);
+                    }}
+                    className="flex w-full min-h-[46px] items-center justify-between gap-2.5 px-4 py-2.5 text-left text-[15px] font-medium text-[#171D19] transition-colors hover:bg-[#F5FAF6]"
+                  >
+                    <span className="flex items-center gap-3 whitespace-nowrap">
+                      <FolderDown className="h-[18px] w-[18px] text-[#006B47] shrink-0" />
+                      <span>ডাউনলোড ও আপডেট</span>
+                    </span>
+                    {updater.updateAvailable ? (
+                      <span className="rounded-full bg-[#CBEAD6] px-2 py-0.5 text-[11px] font-bold text-[#002114] whitespace-nowrap shrink-0">
+                        নতুন
+                      </span>
+                    ) : (
+                      <span className="text-xs font-mono-num text-[#707972] whitespace-nowrap shrink-0">
+                        v{formatCount(updater.installedVersion, numeralMode)}
+                      </span>
+                    )}
+                  </button>
+
+                  <div className="px-3">
+                    <PWAInstallButton />
                   </div>
 
                   {store.user && (
                     <>
-                      <div className="my-2 border-t border-[#DCE7DF]" />
+                      <div className="my-1.5 border-t border-[#ECF3ED]" />
                       <button
                         type="button"
                         role="menuitem"
@@ -675,17 +553,13 @@ function AppContent() {
                           setMenuOpen(false);
                           setAccountModalOpen(true);
                         }}
-                        className="flex w-full min-h-[50px] items-center gap-3 rounded-2xl px-4 py-3 text-left text-base font-semibold text-[#BA1A1A] transition-colors hover:bg-[#FFDAD6]/60"
+                        className="flex w-full min-h-[46px] items-center gap-3 px-4 py-2.5 text-left text-[15px] font-medium text-[#BA1A1A] transition-colors hover:bg-[#FFDAD6]/40"
                       >
-                        <LogOut className="h-5 w-5 shrink-0" />
+                        <LogOut className="h-[18px] w-[18px] shrink-0" />
                         <span>লগআউট</span>
                       </button>
                     </>
                   )}
-
-                  <div className="px-2 pt-1.5">
-                    <PWAInstallButton />
-                  </div>
                 </div>
               )}
             </div>
@@ -944,6 +818,20 @@ function AppContent() {
         onSaveNew={(data) => store.addProduct(data)}
         onUpdateProduct={(id, data) => store.updateProduct(id, data)}
         onDeleteProduct={(id) => store.deleteProduct(id)}
+      />
+
+      <SettingsModal
+        open={settingsModalOpen}
+        onClose={() => setSettingsModalOpen(false)}
+        periodMode={periodMode}
+        onSelectPeriodMode={handleSelectPeriodMode}
+        numeralMode={numeralMode}
+        onSelectNumeralMode={setNumeralMode}
+        selectedFontId={selectedFontId}
+        onSelectFont={(fontId) => {
+          setSelectedFontId(fontId);
+          saveAndApplyAppFont(fontId);
+        }}
       />
 
       <AccountModal

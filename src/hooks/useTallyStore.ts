@@ -23,7 +23,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { INITIAL_IBN_SINA_PRODUCTS } from '../data/ibnSinaProducts';
+import { INITIAL_IBN_SINA_PRODUCTS, LEGACY_IBN_SINA_PRODUCT_IDS } from '../data/ibnSinaProducts';
 import {
   auth,
   db,
@@ -224,7 +224,10 @@ function loadLocalState(): StoredTallyState {
     });
 
     return {
-      products: mergeCatalogProducts(parsed.products, INITIAL_IBN_SINA_PRODUCTS, deletedProductIds),
+      products: mergeCatalogProducts(parsed.products, INITIAL_IBN_SINA_PRODUCTS, [
+        ...deletedProductIds,
+        ...LEGACY_IBN_SINA_PRODUCT_IDS,
+      ]),
       deletedProductIds,
       shops: cleaned.shops,
       sales: cleaned.sales,
@@ -1553,7 +1556,10 @@ export function useTallyStore() {
         ? parsed.deletedProductIds.filter((id): id is string => typeof id === 'string')
         : [];
       setLocalState({
-        products: mergeCatalogProducts(parsed.products, INITIAL_IBN_SINA_PRODUCTS, deletedProductIds),
+        products: mergeCatalogProducts(parsed.products, INITIAL_IBN_SINA_PRODUCTS, [
+          ...deletedProductIds,
+          ...LEGACY_IBN_SINA_PRODUCT_IDS,
+        ]),
         deletedProductIds,
         shops: parsed.shops,
         sales: parsed.sales,

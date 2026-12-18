@@ -162,12 +162,12 @@ test('computeShopSummary and computeDashboardMetrics reflect sales and due colle
   assert.equal(metrics.dueShopCount, 1);
 });
 
-test('INITIAL_IBN_SINA_PRODUCTS contains all 55 unique products from the sheet', () => {
-  assert.equal(INITIAL_IBN_SINA_PRODUCTS.length, 55);
+test('INITIAL_IBN_SINA_PRODUCTS contains all 411 unique products from the stock sheet', () => {
+  assert.equal(INITIAL_IBN_SINA_PRODUCTS.length, 411);
   const uniqueNames = new Set(INITIAL_IBN_SINA_PRODUCTS.map((p) => p.name));
-  assert.equal(uniqueNames.size, 55);
+  assert.equal(uniqueNames.size, 411);
   const merged = mergeCatalogProducts(undefined, INITIAL_IBN_SINA_PRODUCTS);
-  assert.equal(merged.length, 55);
+  assert.equal(merged.length, 411);
 });
 
 test('mergeCatalogProducts preserves edited names/prices and keeps deleted default products deleted', () => {
@@ -178,7 +178,7 @@ test('mergeCatalogProducts preserves edited names/prices and keeps deleted defau
     INITIAL_IBN_SINA_PRODUCTS,
     [firstTwo[1].id],
   );
-  assert.equal(merged.length, 54);
+  assert.equal(merged.length, 410);
   assert.equal(merged.find((p) => p.id === firstTwo[0].id)?.name, 'Dexlan Plus');
   assert.equal(merged.find((p) => p.id === firstTwo[0].id)?.boxPrice, 520);
   assert.equal(merged.find((p) => p.id === firstTwo[1].id), undefined);
