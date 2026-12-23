@@ -421,7 +421,6 @@ export function InvoiceDetailModal({ sale, onClose, onEditSale }: InvoiceDetailM
     setActionNotice(null);
     try {
       const { blob, base64, fileName } = await getCachedReceiptPng(sale);
-      const summaryText = buildReceiptSummaryText(sale);
 
       if (isNativeAndroid()) {
         await AppUpdater.shareFile({
@@ -429,7 +428,6 @@ export function InvoiceDetailModal({ sale, onClose, onEditSale }: InvoiceDetailM
           fileName,
           mimeType: 'image/png',
           title: `রসিদ শেয়ার — ${sale.invoiceNo}`,
-          text: summaryText,
         });
         setActionNotice({ type: 'ok', text: 'শেয়ার অপশন খোলা হয়েছে।' });
         return;
@@ -441,20 +439,19 @@ export function InvoiceDetailModal({ sale, onClose, onEditSale }: InvoiceDetailM
           await navigator.share({
             files: [file],
             title: `বিক্রয় রসিদ — ${sale.invoiceNo}`,
-            text: summaryText,
           });
           setActionNotice({ type: 'ok', text: 'রসিদ শেয়ার করা হয়েছে।' });
           return;
         }
         await navigator.share({
           title: `বিক্রয় রসিদ — ${sale.invoiceNo}`,
-          text: summaryText,
+          text: buildReceiptSummaryText(sale),
         });
         setActionNotice({ type: 'ok', text: 'রসিদের তথ্য শেয়ার করা হয়েছে।' });
         return;
       }
 
-      // Desktop browser fallback: download PNG & copy text summary
+      // Desktop browser fallback: download PNG image
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -464,12 +461,9 @@ export function InvoiceDetailModal({ sale, onClose, onEditSale }: InvoiceDetailM
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(summaryText).catch(() => {});
-      }
       setActionNotice({
         type: 'ok',
-        text: 'রসিদের ছবি ডাউনলোড হয়েছে এবং হিসাব কপি হয়েছে—এখন যেকোনো অ্যাপে পাঠাতে পারবেন।',
+        text: 'রসিদের ছবি ডাউনলোড হয়েছে—এখন যেকোনো অ্যাপে পাঠাতে পারবেন।',
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
