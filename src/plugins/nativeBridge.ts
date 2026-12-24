@@ -82,6 +82,11 @@ export interface AppUpdaterPlugin {
     text?: string;
   }): Promise<{ shared: boolean }>;
   printHtml(options: { html: string; jobName: string }): Promise<void>;
+  shareHtmlAsPdf(options: {
+    html: string;
+    fileName: string;
+    title: string;
+  }): Promise<{ shared: boolean }>;
   addListener(
     eventName: 'downloadProgress',
     listenerFunc: (data: NativeDownloadStatus & { downloadId: number }) => void,

@@ -14,6 +14,8 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.database.Cursor;
+import android.graphics.Canvas;
+import android.graphics.pdf.PdfDocument;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -22,6 +24,7 @@ import android.print.PrintManager;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
+import android.view.View;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import androidx.core.app.NotificationCompat;
@@ -910,6 +913,113 @@ public class AppUpdaterPlugin extends Plugin {
                 call.resolve();
             } catch (Exception e) {
                 call.reject("Failed to start print: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void shareHtmlAsPdf(PluginCall call) {
+        String html = call.getString("html");
+        String rawFileName = call.getString("fileName", "report.pdf");
+        String title = call.getString("title", "রিপোর্ট PDF শেয়ার");
+
+        if (html == null || html.trim().isEmpty()) {
+            call.reject("html content is required");
+            return;
+        }
+        if (getActivity() == null) {
+            call.reject("Activity unavailable");
+            return;
+        }
+
+        String cleaned = rawFileName.replaceAll("[^a-zA-Z0-9._-]", "_");
+        final String safeFileName = cleaned.toLowerCase().endsWith(".pdf") ? cleaned : cleaned + ".pdf";
+
+        getActivity().runOnUiThread(() -> {
+            try {
+                final int pageW = 794;
+                final int pageH = 1123;
+                final WebView pdfWebView = new WebView(getActivity());
+                pdfWebView.getSettings().setJavaScriptEnabled(false);
+                pdfWebView.measure(
+                    View.MeasureSpec.makeMeasureSpec(pageW, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(pageH, View.MeasureSpec.EXACTLY)
+                );
+                pdfWebView.layout(0, 0, pageW, pageH);
+                pdfWebView.setWebViewClient(new WebViewClient() {
+                    private boolean handled = false;
+
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        if (handled) return;
+                        handled = true;
+                        view.postDelayed(() -> {
+                            PdfDocument pdfDoc = new PdfDocument();
+                            try {
+                                float scale = view.getScale() > 0 ? view.getScale() : 1f;
+                                int contentH = Math.max(pageH, (int) Math.ceil(view.getContentHeight() * scale) + 40);
+                                view.measure(
+                                    View.MeasureSpec.makeMeasureSpec(pageW, View.MeasureSpec.EXACTLY),
+                                    View.MeasureSpec.makeMeasureSpec(contentH, View.MeasureSpec.EXACTLY)
+                                );
+                                view.layout(0, 0, pageW, contentH);
+
+                                int totalPages = Math.min(20, Math.max(1, (int) Math.ceil((double) contentH / pageH)));
+                                for (int pageIdx = 0; pageIdx < totalPages; pageIdx++) {
+                                    PdfDocument.PageInfo pageInfo = new PdfDocument.PageInfo.Builder(
+                                        pageW,
+                                        pageH,
+                                        pageIdx + 1
+                                    ).create();
+                                    PdfDocument.Page page = pdfDoc.startPage(pageInfo);
+                                    Canvas canvas = page.getCanvas();
+                                    canvas.save();
+                                    canvas.translate(0, -pageIdx * pageH);
+                                    view.draw(canvas);
+                                    canvas.restore();
+                                    pdfDoc.finishPage(page);
+                                }
+
+                                File pdfFile = new File(getContext().getCacheDir(), safeFileName);
+                                try (FileOutputStream fos = new FileOutputStream(pdfFile)) {
+                                    pdfDoc.writeTo(fos);
+                                    fos.flush();
+                                }
+
+                                Uri uri = FileProvider.getUriForFile(
+                                    getContext(),
+                                    getContext().getPackageName() + ".fileprovider",
+                                    pdfFile
+                                );
+
+                                Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                                shareIntent.setType("application/pdf");
+                                shareIntent.putExtra(Intent.EXTRA_STREAM, uri);
+                                shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                                Intent chooser = Intent.createChooser(shareIntent, title);
+                                if (getActivity() != null) {
+                                    getActivity().startActivity(chooser);
+                                } else {
+                                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                    getContext().startActivity(chooser);
+                                }
+
+                                JSObject ret = new JSObject();
+                                ret.put("shared", true);
+                                call.resolve(ret);
+                            } catch (Exception e) {
+                                call.reject("Failed to generate PDF: " + e.getMessage());
+                            } finally {
+                                pdfDoc.close();
+                                view.destroy();
+                            }
+                        }, 250);
+                    }
+                });
+                pdfWebView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+            } catch (Exception e) {
+                call.reject("Failed to start PDF share: " + e.getMessage());
             }
         });
     }

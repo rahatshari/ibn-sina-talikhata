@@ -11,6 +11,7 @@ import {
   buildShopStatementHtml,
   computePaymentReceiptBalances,
   escapeHtml,
+  filterShopStatement,
   textToBase64,
 } from './receiptGenerator';
 
@@ -132,4 +133,28 @@ test('buildPrintablePaymentReceiptHtml escapes shop name and shows previous, pai
   assert.match(html, /আজকের জমা \/ আদায়/);
   assert.match(html, /বর্তমান অবশিষ্ট বাকি/);
 });
+
+test('filterShopStatement isolates last 10d/15d/30d rows while preserving opening and closing due', () => {
+  const oldSale: SaleRecord = {
+    ...sampleSale,
+    id: 'sale-old',
+    invoiceNo: 'INV-0001',
+    date: '2026-11-01T10:00:00.000Z',
+  };
+  const recentPayment: PaymentRecord = {
+    ...samplePayments[0],
+    id: 'pay-recent',
+    receiptNo: 'REC-0099',
+    date: '2026-12-20T10:00:00.000Z',
+    amount: 200,
+  };
+  const now = new Date('2026-12-24T12:00:00.000Z');
+  const last10d = filterShopStatement('shop-1', [oldSale], [recentPayment], '10d', now);
+  assert.equal(last10d.rows.length, 1);
+  assert.equal(last10d.rows[0].code, 'REC-0099');
+  assert.equal(last10d.openingDue, 364);
+  assert.equal(last10d.periodPaid, 200);
+  assert.equal(last10d.closingDue, 164);
+});
+
 

@@ -1,6 +1,6 @@
 import type { PaymentRecord, SaleRecord, Shopkeeper } from '../types/tally';
 import { getActiveFontOption } from './fontPreferences';
-import { computeShopSummary, formatBDT, formatCount, formatDateTimeBn } from './ledger';
+import { formatBDT, formatCount, formatDateTimeBn } from './ledger';
 import { getActiveNumeralMode } from './numberFormat';
 
 export function escapeHtml(raw: string): string {
@@ -189,19 +189,124 @@ export function buildShopLedgerRows(
   return chronologicalRows.reverse();
 }
 
+export type StatementPeriodKey = '10d' | '15d' | '30d' | 'all';
+
+export const STATEMENT_PERIOD_OPTIONS: ReadonlyArray<{
+  key: StatementPeriodKey;
+  label: string;
+  shortLabel: string;
+  days: number | null;
+}> = [
+  { key: '10d', label: 'গত ১০ দিন', shortLabel: '১০ দিন', days: 10 },
+  { key: '15d', label: 'গত ১৫ দিন', shortLabel: '১৫ দিন', days: 15 },
+  { key: '30d', label: 'গত ১ মাস (৩০ দিন)', shortLabel: '১ মাস', days: 30 },
+  { key: 'all', label: 'সব লেনদেন (শুরু থেকে)', shortLabel: 'সব', days: null },
+];
+
+export interface FilteredShopStatement {
+  period: StatementPeriodKey;
+  periodLabel: string;
+  openingDue: number;
+  periodBilled: number;
+  periodPaid: number;
+  periodBoxes: number;
+  closingDue: number;
+  rows: ShopLedgerRow[];
+}
+
+export function filterShopStatement(
+  shopId: string,
+  sales: SaleRecord[],
+  payments: PaymentRecord[],
+  period: StatementPeriodKey = 'all',
+  now: Date = new Date(),
+): FilteredShopStatement {
+  const option =
+    STATEMENT_PERIOD_OPTIONS.find((opt) => opt.key === period) ?? STATEMENT_PERIOD_OPTIONS[3];
+  const allRowsNewestFirst = buildShopLedgerRows(shopId, sales, payments);
+  const chronological = [...allRowsNewestFirst].reverse();
+  const closingDue =
+    chronological.length > 0 ? chronological[chronological.length - 1].runningDue : 0;
+
+  if (option.days === null) {
+    const periodBilled = Math.round(chronological.reduce((s, r) => s + r.billed, 0) * 100) / 100;
+    const periodPaid = Math.round(chronological.reduce((s, r) => s + r.paid, 0) * 100) / 100;
+    const periodBoxes = chronological.reduce((s, r) => s + r.boxes, 0);
+    return {
+      period,
+      periodLabel: option.label,
+      openingDue: 0,
+      periodBilled,
+      periodPaid,
+      periodBoxes,
+      closingDue,
+      rows: allRowsNewestFirst,
+    };
+  }
+
+  const cutoffMs = now.getTime() - option.days * 24 * 60 * 60 * 1000;
+  let openingDue = 0;
+  const inPeriodChronological: ShopLedgerRow[] = [];
+
+  for (const row of chronological) {
+    const rowMs = Date.parse(row.date);
+    if (Number.isFinite(rowMs) && rowMs < cutoffMs) {
+      openingDue = row.runningDue;
+    } else {
+      inPeriodChronological.push(row);
+    }
+  }
+
+  const periodBilled =
+    Math.round(inPeriodChronological.reduce((s, r) => s + r.billed, 0) * 100) / 100;
+  const periodPaid =
+    Math.round(inPeriodChronological.reduce((s, r) => s + r.paid, 0) * 100) / 100;
+  const periodBoxes = inPeriodChronological.reduce((s, r) => s + r.boxes, 0);
+
+  return {
+    period,
+    periodLabel: option.label,
+    openingDue,
+    periodBilled,
+    periodPaid,
+    periodBoxes,
+    closingDue,
+    rows: inPeriodChronological.reverse(),
+  };
+}
+
+export function buildShopStatementFileName(
+  shop: Shopkeeper,
+  period: StatementPeriodKey,
+  ext: 'png' | 'pdf',
+): string {
+  const safeName = (shop.shopName || 'shop').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'shop';
+  return `ibn-sina-report-${safeName}-${period}.${ext}`;
+}
+
 export function buildShopStatementHtml(
   shop: Shopkeeper,
   sales: SaleRecord[],
   payments: PaymentRecord[],
+  period: StatementPeriodKey = 'all',
 ): string {
-  const summary = computeShopSummary(shop.id, sales, payments);
-  const rows = buildShopLedgerRows(shop.id, sales, payments);
+  const statement = filterShopStatement(shop.id, sales, payments, period);
+  const { rows } = statement;
   const fontFamily = getActiveFontOption().fontFamily;
+
+  const openingRow =
+    period !== 'all'
+      ? `
+      <tr style="background:#ecf3ed;">
+        <td colspan="5" style="padding:8px 10px;border-bottom:1px solid #cbd5e1;font-weight:700;color:#002114;">পূর্বের বাকি (এই সময়সীমার আগের জের)</td>
+        <td style="padding:8px 10px;border-bottom:1px solid #cbd5e1;text-align:right;font-weight:700;color:${statement.openingDue > 0 ? '#dc2626' : '#047857'};white-space:nowrap;">${escapeHtml(formatBDT(statement.openingDue))}</td>
+      </tr>`
+      : '';
 
   const tableRows =
     rows.length === 0
-      ? `<tr><td colspan="6" style="padding:18px;text-align:center;color:#64748b;">এই দোকানদারের কোনো লেনদেন পাওয়া যায়নি।</td></tr>`
-      : rows
+      ? `${openingRow}<tr><td colspan="6" style="padding:18px;text-align:center;color:#64748b;">এই সময়সীমায় কোনো লেনদেন পাওয়া যায়নি।</td></tr>`
+      : `${openingRow}${rows
           .map(
             (row, idx) => `
       <tr style="background:${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
@@ -213,7 +318,7 @@ export function buildShopStatementHtml(
         <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;color:${row.runningDue > 0 ? '#dc2626' : '#047857'};white-space:nowrap;">${escapeHtml(formatBDT(row.runningDue))}</td>
       </tr>`,
           )
-          .join('');
+          .join('')}`;
 
   return `<!DOCTYPE html>
 <html lang="bn">
@@ -227,6 +332,7 @@ export function buildShopStatementHtml(
     .brand { font-size: 12px; font-weight: 700; color: #047857; }
     .shop { font-size: 20px; font-weight: 700; margin: 4px 0 2px; }
     .meta { font-size: 12px; color: #475569; }
+    .period-pill { display: inline-block; margin-top: 4px; background: #cbead6; color: #002114; font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
     .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
     .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
     .kpi-label { font-size: 11px; color: #64748b; }
@@ -240,9 +346,10 @@ export function buildShopStatementHtml(
 <body>
   <div class="header">
     <div>
-      <div class="brand">THE IBN SINA'S Production — সম্পূর্ণ লেনদেনের রিপোর্ট</div>
+      <div class="brand">ব্যক্তিগত টালিখাতা — লেনদেনের রিপোর্ট</div>
       <div class="shop">${escapeHtml(shop.shopName)}</div>
       <div class="meta">মালিক: ${escapeHtml(shop.ownerName || '—')} · এলাকা: ${escapeHtml(shop.area || '—')}${shop.phone ? ` · ফোন: ${escapeHtml(shop.phone)}` : ''}</div>
+      <div class="period-pill">সময়সীমা: ${escapeHtml(statement.periodLabel)}</div>
     </div>
     <div class="meta" style="text-align:right;">
       <div>রিপোর্ট তারিখ ও সময়</div>
@@ -251,10 +358,10 @@ export function buildShopStatementHtml(
   </div>
 
   <div class="kpis">
-    <div class="kpi"><div class="kpi-label">মোট বক্স</div><div class="kpi-val">${formatCount(summary.totalBoxes)} বক্স</div></div>
-    <div class="kpi"><div class="kpi-label">মোট বিল</div><div class="kpi-val">${escapeHtml(formatBDT(summary.totalBilled))}</div></div>
-    <div class="kpi"><div class="kpi-label">মোট জমা / আদায়</div><div class="kpi-val" style="color:#047857;">${escapeHtml(formatBDT(summary.totalPaid))}</div></div>
-    <div class="kpi"><div class="kpi-label">বর্তমান মোট বাকি</div><div class="kpi-val" style="color:${summary.totalDue > 0 ? '#dc2626' : '#047857'};">${escapeHtml(formatBDT(summary.totalDue))}</div></div>
+    <div class="kpi"><div class="kpi-label">${period === 'all' ? 'মোট বক্স' : 'পূর্বের বাকি'}</div><div class="kpi-val">${period === 'all' ? `${formatCount(statement.periodBoxes)} বক্স` : escapeHtml(formatBDT(statement.openingDue))}</div></div>
+    <div class="kpi"><div class="kpi-label">${period === 'all' ? 'মোট বিল' : 'এই সময়ের বিল'}</div><div class="kpi-val">${escapeHtml(formatBDT(statement.periodBilled))}</div></div>
+    <div class="kpi"><div class="kpi-label">${period === 'all' ? 'মোট জমা / আদায়' : 'এই সময়ের জমা'}</div><div class="kpi-val" style="color:#047857;">${escapeHtml(formatBDT(statement.periodPaid))}</div></div>
+    <div class="kpi"><div class="kpi-label">বর্তমান মোট বাকি</div><div class="kpi-val" style="color:${statement.closingDue > 0 ? '#dc2626' : '#047857'};">${escapeHtml(formatBDT(statement.closingDue))}</div></div>
   </div>
 
   <table>
@@ -271,9 +378,265 @@ export function buildShopStatementHtml(
     <tbody>${tableRows}</tbody>
   </table>
 
-  <div class="footer">ব্যক্তিগত টালিখাতা অ্যাপ থেকে তৈরি দোকানদারের সম্পূর্ণ হিসাব বিবরণী</div>
+  <div class="footer">ব্যক্তিগত টালিখাতা অ্যাপ থেকে তৈরি দোকানদারের হিসাব বিবরণী</div>
 </body>
 </html>`;
+}
+
+export async function renderShopStatementPng(
+  shop: Shopkeeper,
+  sales: SaleRecord[],
+  payments: PaymentRecord[],
+  period: StatementPeriodKey = 'all',
+): Promise<RenderedReceiptResult> {
+  if (typeof document !== 'undefined' && 'fonts' in document) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // Proceed with fallback fonts
+    }
+  }
+
+  const statement = filterShopStatement(shop.id, sales, payments, period);
+  const rows = statement.rows;
+  const maxVisibleRows = 60;
+  const visibleRows = rows.slice(0, maxVisibleRows);
+  const truncatedCount = Math.max(0, rows.length - visibleRows.length);
+
+  const width = 940;
+  const padding = 38;
+  const bannerHeight = 148;
+  const kpiHeight = 90;
+  const tableHeaderHeight = 46;
+  const openingRowHeight = period !== 'all' ? 46 : 0;
+  const rowHeight = 62;
+  const emptyRowHeight = visibleRows.length === 0 ? 74 : 0;
+  const truncatedHeight = truncatedCount > 0 ? 40 : 0;
+  const footerHeight = 60;
+
+  const height =
+    padding * 2 +
+    bannerHeight +
+    20 +
+    kpiHeight +
+    22 +
+    tableHeaderHeight +
+    openingRowHeight +
+    visibleRows.length * rowHeight +
+    emptyRowHeight +
+    truncatedHeight +
+    footerHeight;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas 2D context unavailable');
+  }
+
+  const fontFamily = getActiveFontOption().canvasFont;
+
+  // White background
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+
+  // Top Emerald Banner
+  drawRoundedRect(ctx, padding, padding, width - padding * 2, bannerHeight, 20);
+  ctx.fillStyle = '#006B47';
+  ctx.fill();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#CBEAD6';
+  ctx.font = `600 17px ${fontFamily}`;
+  ctx.fillText(`ব্যক্তিগত টালিখাতা · লেনদেন রিপোর্ট (${statement.periodLabel})`, padding + 26, padding + 40);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `700 32px ${fontFamily}`;
+  const titleShop = shop.shopName.length > 30 ? `${shop.shopName.slice(0, 28)}…` : shop.shopName;
+  ctx.fillText(titleShop, padding + 26, padding + 86);
+
+  const subParts = [shop.ownerName, shop.area, shop.phone].filter(Boolean);
+  ctx.fillStyle = '#ECFDF5';
+  ctx.font = `500 16px ${fontFamily}`;
+  ctx.fillText(
+    `${subParts.join(' · ')}   |   তারিখ: ${formatDateTimeBn(new Date().toISOString())}`,
+    padding + 26,
+    padding + 122,
+  );
+
+  // 4-Card KPI Strip
+  let cursorY = padding + bannerHeight + 20;
+  const kpiGap = 12;
+  const kpiW = (width - padding * 2 - kpiGap * 3) / 4;
+  const kpiCards = [
+    {
+      label: period === 'all' ? 'মোট বক্স' : 'পূর্বের বাকি',
+      val: period === 'all' ? `${formatCount(statement.periodBoxes)} বক্স` : formatBDT(statement.openingDue),
+      bg: '#F5FAF6',
+      color: '#171D19',
+    },
+    {
+      label: period === 'all' ? 'মোট বিল' : 'এই সময়ের বিল',
+      val: formatBDT(statement.periodBilled),
+      bg: '#F5FAF6',
+      color: '#171D19',
+    },
+    {
+      label: period === 'all' ? 'মোট জমা / আদায়' : 'এই সময়ের জমা',
+      val: formatBDT(statement.periodPaid),
+      bg: '#E7F5EE',
+      color: '#006B47',
+    },
+    {
+      label: 'বর্তমান মোট বাকি',
+      val: formatBDT(statement.closingDue),
+      bg: statement.closingDue > 0 ? '#FFDAD6' : '#CBEAD6',
+      color: statement.closingDue > 0 ? '#BA1A1A' : '#006B47',
+    },
+  ];
+
+  kpiCards.forEach((card, i) => {
+    const x = padding + i * (kpiW + kpiGap);
+    drawRoundedRect(ctx, x, cursorY, kpiW, kpiHeight, 14);
+    ctx.fillStyle = card.bg;
+    ctx.fill();
+    ctx.strokeStyle = '#DCE7DF';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#404943';
+    ctx.font = `600 15px ${fontFamily}`;
+    ctx.fillText(card.label, x + 16, cursorY + 32);
+
+    ctx.fillStyle = card.color;
+    ctx.font = `700 22px ${fontFamily}`;
+    ctx.fillText(card.val, x + 16, cursorY + 68);
+  });
+
+  // Table Header
+  cursorY += kpiHeight + 22;
+  drawRoundedRect(ctx, padding, cursorY, width - padding * 2, tableHeaderHeight, 10);
+  ctx.fillStyle = '#ECF3ED';
+  ctx.fill();
+
+  ctx.fillStyle = '#404943';
+  ctx.font = `700 16px ${fontFamily}`;
+  ctx.textAlign = 'left';
+  ctx.fillText('তারিখ ও নম্বর', padding + 16, cursorY + 29);
+  ctx.fillText('বিবরণ', padding + 220, cursorY + 29);
+  ctx.textAlign = 'right';
+  ctx.fillText('বিল', padding + 610, cursorY + 29);
+  ctx.fillText('জমা/আদায়', padding + 735, cursorY + 29);
+  ctx.fillText('বাকি', width - padding - 16, cursorY + 29);
+
+  cursorY += tableHeaderHeight;
+
+  // Optional opening balance row
+  if (period !== 'all') {
+    ctx.fillStyle = '#F5FAF6';
+    ctx.fillRect(padding, cursorY, width - padding * 2, openingRowHeight);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#002114';
+    ctx.font = `700 16px ${fontFamily}`;
+    ctx.fillText('পূর্বের বাকি (এই সময়সীমার আগের জের)', padding + 16, cursorY + 29);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = statement.openingDue > 0 ? '#BA1A1A' : '#006B47';
+    ctx.fillText(formatBDT(statement.openingDue), width - padding - 16, cursorY + 29);
+    ctx.strokeStyle = '#DCE7DF';
+    ctx.beginPath();
+    ctx.moveTo(padding, cursorY + openingRowHeight);
+    ctx.lineTo(width - padding, cursorY + openingRowHeight);
+    ctx.stroke();
+    cursorY += openingRowHeight;
+  }
+
+  // Rows
+  if (visibleRows.length === 0) {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#707972';
+    ctx.font = `500 17px ${fontFamily}`;
+    ctx.fillText('এই সময়সীমায় কোনো লেনদেন পাওয়া যায়নি।', width / 2, cursorY + 44);
+    cursorY += emptyRowHeight;
+  } else {
+    for (let i = 0; i < visibleRows.length; i += 1) {
+      const row = visibleRows[i];
+      if (i % 2 === 1) {
+        ctx.fillStyle = '#F8FAF9';
+        ctx.fillRect(padding, cursorY, width - padding * 2, rowHeight);
+      }
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = row.kind === 'payment' ? '#006B47' : '#171D19';
+      ctx.font = `700 16px ${fontFamily}`;
+      ctx.fillText(row.code, padding + 16, cursorY + 26);
+
+      ctx.fillStyle = '#707972';
+      ctx.font = `500 13px ${fontFamily}`;
+      ctx.fillText(formatDateTimeBn(row.date), padding + 16, cursorY + 48);
+
+      ctx.fillStyle = '#404943';
+      ctx.font = `500 15px ${fontFamily}`;
+      const det = row.details.length > 34 ? `${row.details.slice(0, 32)}…` : row.details;
+      ctx.fillText(det, padding + 220, cursorY + 37);
+
+      ctx.textAlign = 'right';
+      ctx.font = `600 16px ${fontFamily}`;
+      ctx.fillStyle = '#171D19';
+      ctx.fillText(row.billed > 0 ? formatBDT(row.billed) : '—', padding + 610, cursorY + 37);
+
+      ctx.fillStyle = '#006B47';
+      ctx.fillText(row.paid > 0 ? formatBDT(row.paid) : '—', padding + 735, cursorY + 37);
+
+      ctx.font = `700 16px ${fontFamily}`;
+      ctx.fillStyle = row.runningDue > 0 ? '#BA1A1A' : '#006B47';
+      ctx.fillText(formatBDT(row.runningDue), width - padding - 16, cursorY + 37);
+
+      ctx.strokeStyle = '#ECF3ED';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padding, cursorY + rowHeight);
+      ctx.lineTo(width - padding, cursorY + rowHeight);
+      ctx.stroke();
+
+      cursorY += rowHeight;
+    }
+  }
+
+  if (truncatedCount > 0) {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#707972';
+    ctx.font = `600 14px ${fontFamily}`;
+    ctx.fillText(
+      `আরও ${formatCount(truncatedCount)}টি পুরনো লেনদেন আছে — সব দেখতে PDF শেয়ার করুন`,
+      width / 2,
+      cursorY + 26,
+    );
+    cursorY += truncatedHeight;
+  }
+
+  // Footer
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#707972';
+  ctx.font = `500 14px ${fontFamily}`;
+  ctx.fillText('ব্যক্তিগত টালিখাতা অ্যাপ থেকে তৈরি দোকানদারের হিসাব বিবরণী', width / 2, height - 24);
+
+  const dataUrl = canvas.toDataURL('image/png');
+  const base64 = dataUrl.split(',')[1] || '';
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: 'image/png' });
+
+  return {
+    blob,
+    base64,
+    dataUrl,
+    fileName: buildShopStatementFileName(shop, period, 'png'),
+  };
 }
 
 export function printHtmlInBrowser(html: string): void {

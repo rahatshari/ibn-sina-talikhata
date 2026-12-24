@@ -2,12 +2,16 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Banknote,
+  CalendarDays,
+  CheckCircle2,
   ChevronRight,
   FileText,
+  Image as ImageIcon,
   Pencil,
   Plus,
   Printer,
   Search,
+  Share2,
   UserPlus,
 } from 'lucide-react';
 import { AppUpdater, isNativeAndroid } from '../plugins/nativeBridge';
@@ -16,9 +20,15 @@ import { computeShopSummary, formatBDT, formatCount, formatDateTimeBn } from '..
 import { useNumeralMode } from '../utils/NumeralContext';
 import {
   buildShopLedgerRows,
+  buildShopStatementFileName,
   buildShopStatementHtml,
+  filterShopStatement,
   printHtmlInBrowser,
+  renderShopStatementPng,
+  STATEMENT_PERIOD_OPTIONS,
+  type StatementPeriodKey,
 } from '../utils/receiptGenerator';
+import { ModalShell } from './Modals';
 
 interface ShopkeepersViewProps {
   shops: Shopkeeper[];
@@ -55,7 +65,20 @@ export function ShopkeepersView({
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'due' | 'paid'>('all');
   const [ledgerTab, setLedgerTab] = useState<'statement' | 'timeline'>('statement');
-  const [printNotice, setPrintNotice] = useState<string | null>(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [sharePeriod, setSharePeriod] = useState<StatementPeriodKey>('30d');
+  const [shareBusy, setShareBusy] = useState<'png' | 'pdf' | 'print' | null>(null);
+  const [shareNotice, setShareNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!shareModalOpen) return;
+    const handleBack = (e: Event) => {
+      e.preventDefault();
+      setShareModalOpen(false);
+    };
+    window.addEventListener('talikhata:back', handleBack);
+    return () => window.removeEventListener('talikhata:back', handleBack);
+  }, [shareModalOpen]);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -85,7 +108,8 @@ export function ShopkeepersView({
 
   useEffect(() => {
     if (liveLedgerShop) {
-      setPrintNotice(null);
+      setShareNotice(null);
+      setShareModalOpen(false);
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     }
   }, [liveLedgerShop?.id]);
@@ -124,62 +148,206 @@ export function ShopkeepersView({
     return buildShopLedgerRows(liveLedgerShop.id, sales, payments);
   }, [liveLedgerShop, sales, payments]);
 
+  const shareStatementPreview = useMemo(() => {
+    if (!liveLedgerShop) return null;
+    return filterShopStatement(liveLedgerShop.id, sales, payments, sharePeriod);
+  }, [liveLedgerShop, sales, payments, sharePeriod]);
+
+  const handleShareStatementPng = async (shop: Shopkeeper) => {
+    setShareBusy('png');
+    setShareNotice(null);
+    try {
+      const { blob, base64, fileName } = await renderShopStatementPng(
+        shop,
+        sales,
+        payments,
+        sharePeriod,
+      );
+      if (isNativeAndroid()) {
+        await AppUpdater.shareFile({
+          base64Data: base64,
+          fileName,
+          mimeType: 'image/png',
+          title: `রিপোর্ট শেয়ার — ${shop.shopName}`,
+        });
+        setShareNotice({ type: 'ok', text: 'রিপোর্টের ছবি শেয়ার অপশন খোলা হয়েছে।' });
+        return;
+      }
+
+      const file = new File([blob], fileName, { type: 'image/png' });
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: `লেনদেন রিপোর্ট — ${shop.shopName}`,
+          });
+          setShareNotice({ type: 'ok', text: 'রিপোর্টের ছবি শেয়ার করা হয়েছে।' });
+          return;
+        }
+      }
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setShareNotice({ type: 'ok', text: `রিপোর্টের ছবি ডাউনলোড হয়েছে (${fileName})।` });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.toLowerCase().includes('abort') && !msg.toLowerCase().includes('cancel')) {
+        setShareNotice({ type: 'err', text: msg || 'রিপোর্টের ছবি তৈরি করা যায়নি।' });
+      }
+    } finally {
+      setShareBusy(null);
+    }
+  };
+
+  const handleShareStatementPdf = async (shop: Shopkeeper) => {
+    setShareBusy('pdf');
+    setShareNotice(null);
+    const html = buildShopStatementHtml(shop, sales, payments, sharePeriod);
+    const fileName = buildShopStatementFileName(shop, sharePeriod, 'pdf');
+    try {
+      if (isNativeAndroid()) {
+        await AppUpdater.shareHtmlAsPdf({
+          html,
+          fileName,
+          title: `রিপোর্ট PDF শেয়ার — ${shop.shopName}`,
+        });
+        setShareNotice({ type: 'ok', text: 'PDF ফাইল শেয়ার অপশন খোলা হয়েছে।' });
+      } else {
+        printHtmlInBrowser(html);
+        setShareNotice({ type: 'ok', text: 'ব্রাউজারের প্রিন্ট / Save as PDF মেনু খোলা হয়েছে।' });
+      }
+    } catch (err) {
+      setShareNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'PDF তৈরি করা যায়নি। আবার চেষ্টা করুন।',
+      });
+    } finally {
+      setShareBusy(null);
+    }
+  };
+
   const handlePrintShopStatement = async (shop: Shopkeeper) => {
-    setPrintNotice(null);
-    const html = buildShopStatementHtml(shop, sales, payments);
+    setShareBusy('print');
+    setShareNotice(null);
+    const html = buildShopStatementHtml(shop, sales, payments, sharePeriod);
     try {
       if (isNativeAndroid()) {
         await AppUpdater.printHtml({
           html,
-          jobName: `IbnSina-Report-${shop.shopName.replace(/\s+/g, '-')}`,
+          jobName: `IbnSina-Report-${shop.shopName.replace(/\s+/g, '-')}-${sharePeriod}`,
         });
-        setPrintNotice('রিপোর্ট PDF / প্রিন্ট ডায়ালগ খোলা হয়েছে।');
+        setShareNotice({ type: 'ok', text: 'অ্যান্ড্রয়েড প্রিন্ট / PDF ডায়ালগ খোলা হয়েছে।' });
       } else {
         printHtmlInBrowser(html);
       }
     } catch {
-      setPrintNotice('রিপোর্ট প্রিন্ট করা যায়নি। আবার চেষ্টা করুন।');
+      setShareNotice({ type: 'err', text: 'রিপোর্ট প্রিন্ট করা যায়নি। আবার চেষ্টা করুন।' });
+    } finally {
+      setShareBusy(null);
     }
   };
 
-  // Dedicated Full-Page Shopkeeper Detail View (No Popup Modal)
+  // Dedicated Full-Page Shopkeeper Detail View (Compact & Elevated)
   if (liveLedgerShop && activeShopSummary) {
     return (
-      <div className="space-y-6" data-testid="shop-detail-fullpage">
-        {/* Back Button + Shop Identity */}
-        <div className="flex flex-col gap-4 rounded-[28px] bg-[#FFFFFF] p-5 sm:p-6 shadow-xs ring-1 ring-[#DCE7DF]/80 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0 space-y-2">
+      <div className="space-y-4" data-testid="shop-detail-fullpage">
+        {/* Compact Unified Header Card */}
+        <div className="rounded-[24px] bg-[#FFFFFF] p-3.5 sm:p-5 shadow-xs ring-1 ring-[#DCE7DF]/80 space-y-3.5">
+          {/* Row 1: Back icon + Shop Name + Edit icon */}
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => onSelectLedgerShop(null)}
+                aria-label="সকল দোকানদার"
+                className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#ECF3ED] text-[#171D19] transition-colors hover:bg-[#D7E7DC]"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+              <div className="min-w-0">
+                <h1 className="text-lg sm:text-2xl font-bold leading-snug tracking-tight text-[#171D19] break-words">
+                  {liveLedgerShop.shopName}
+                </h1>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs sm:text-sm text-[#404943]">
+                  <span>{liveLedgerShop.ownerName}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{liveLedgerShop.area}</span>
+                  {liveLedgerShop.phone && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-num">
+                        {formatCount(liveLedgerShop.phone, numeralMode)}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <button
               type="button"
-              onClick={() => onSelectLedgerShop(null)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#ECF3ED] px-4 py-1.5 text-sm font-bold text-[#171D19] hover:bg-[#D7E7DC]"
+              onClick={() => onRequestEditShop(liveLedgerShop)}
+              aria-label="এডিট করুন"
+              title="এডিট করুন"
+              className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#ECF3ED] text-[#171D19] transition-colors hover:bg-[#D7E7DC]"
             >
-              <ArrowLeft className="h-4 w-4" />
-              সকল দোকানদার
+              <Pencil className="h-4 w-4" />
             </button>
-            <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-[#171D19] break-words">
-              {liveLedgerShop.shopName}
-            </h1>
-            <div className="flex flex-wrap items-center gap-x-2 text-sm sm:text-[15px] text-[#404943]">
-              <span>{liveLedgerShop.ownerName}</span>
-              <span aria-hidden="true">·</span>
-              <span>{liveLedgerShop.area}</span>
-              {liveLedgerShop.phone && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono-num">{formatCount(liveLedgerShop.phone, numeralMode)}</span>
-                </>
-              )}
+          </div>
+
+          {/* Row 2: Compact 3-Column KPI Strip */}
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            <div className="rounded-2xl bg-[#F5FAF6] px-3 py-2.5 ring-1 ring-[#DCE7DF]/70 min-w-0">
+              <div className="text-[11px] sm:text-xs font-semibold text-[#404943] truncate">মোট বিল</div>
+              <div className="mt-0.5 text-[15px] sm:text-xl font-bold font-mono-num text-[#171D19] truncate">
+                {formatBDT(activeShopSummary.totalBilled, numeralMode)}
+              </div>
+              <div className="text-[11px] text-[#707972] font-mono-num">
+                {formatCount(activeShopSummary.totalBoxes, numeralMode)} বক্স
+              </div>
+            </div>
+            <div className="rounded-2xl bg-[#CBEAD6]/60 px-3 py-2.5 min-w-0">
+              <div className="text-[11px] sm:text-xs font-semibold text-[#002114] truncate">মোট জমা</div>
+              <div className="mt-0.5 text-[15px] sm:text-xl font-bold font-mono-num text-[#006B47] truncate">
+                {formatBDT(activeShopSummary.totalPaid, numeralMode)}
+              </div>
+              <div className="text-[11px] text-[#002114]/75 font-mono-num">
+                {formatCount(activeShopSummary.paymentCount, numeralMode)} আদায়
+              </div>
+            </div>
+            <div
+              className={`rounded-2xl px-3 py-2.5 min-w-0 ${
+                activeShopSummary.totalDue > 0 ? 'bg-[#FFDAD6]/80' : 'bg-[#E2EDE5]'
+              }`}
+            >
+              <div className="text-[11px] sm:text-xs font-semibold text-[#404943] truncate">বর্তমান বাকি</div>
+              <div
+                className={`mt-0.5 text-[15px] sm:text-xl font-bold font-mono-num truncate ${
+                  activeShopSummary.totalDue > 0 ? 'text-[#BA1A1A]' : 'text-[#006B47]'
+                }`}
+              >
+                {formatBDT(activeShopSummary.totalDue, numeralMode)}
+              </div>
+              <div className="text-[11px] text-[#404943] font-mono-num">
+                {formatCount(activeShopSummary.invoiceCount, numeralMode)} চালান
+              </div>
             </div>
           </div>
 
-          {/* All Actions Inside the Dedicated Page */}
-          <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center shrink-0">
+          {/* Row 3: Single-Row Action Bar */}
+          <div className="flex items-center gap-2">
             {activeShopSummary.totalDue > 0 && (
               <button
                 type="button"
                 onClick={() => onCollectDue(liveLedgerShop, activeShopSummary.totalDue)}
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#006B47] px-4 py-2 text-sm font-bold text-white hover:bg-[#005739] whitespace-nowrap"
+                className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#006B47] px-3 py-2 text-[13px] sm:text-sm font-bold text-white transition-colors hover:bg-[#005739] whitespace-nowrap"
               >
                 <Banknote className="h-4 w-4 shrink-0" />
                 বাকি আদায়
@@ -188,7 +356,7 @@ export function ShopkeepersView({
             <button
               type="button"
               onClick={() => onStartNewSale(liveLedgerShop.id)}
-              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold whitespace-nowrap ${
+              className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-2 text-[13px] sm:text-sm font-bold transition-colors whitespace-nowrap ${
                 activeShopSummary.totalDue > 0
                   ? 'bg-[#CBEAD6] text-[#002114] hover:bg-[#B4DFC4]'
                   : 'bg-[#006B47] text-white hover:bg-[#005739]'
@@ -199,70 +367,140 @@ export function ShopkeepersView({
             </button>
             <button
               type="button"
-              onClick={() => void handlePrintShopStatement(liveLedgerShop)}
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#ECF3ED] px-4 py-2 text-sm font-semibold text-[#171D19] hover:bg-[#D7E7DC] whitespace-nowrap"
+              data-testid="shop-share-report-btn"
+              onClick={() => {
+                setShareNotice(null);
+                setShareModalOpen(true);
+              }}
+              className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#ECF3ED] px-3 py-2 text-[13px] sm:text-sm font-bold text-[#171D19] transition-colors hover:bg-[#D7E7DC] whitespace-nowrap"
             >
-              <Printer className="h-4 w-4 shrink-0" />
-              রিপোর্ট PDF
-            </button>
-            <button
-              type="button"
-              onClick={() => onRequestEditShop(liveLedgerShop)}
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[#ECF3ED] px-4 py-2 text-sm font-semibold text-[#171D19] hover:bg-[#D7E7DC] whitespace-nowrap"
-            >
-              <Pencil className="h-4 w-4 shrink-0" />
-              এডিট করুন
+              <Share2 className="h-4 w-4 shrink-0 text-[#006B47]" />
+              রিপোর্ট শেয়ার
             </button>
           </div>
         </div>
 
-        {printNotice && (
-          <div
-            role="status"
-            className="rounded-2xl bg-[#CBEAD6] px-4 py-3 text-sm font-semibold text-[#002114]"
-          >
-            {printNotice}
-          </div>
-        )}
+        {/* Share Report Modal (Period Selector + PNG / PDF / Print) */}
+        <ModalShell
+          open={shareModalOpen}
+          onClose={() => setShareModalOpen(false)}
+          title={`রিপোর্ট শেয়ার — ${liveLedgerShop.shopName}`}
+          maxWidthClass="max-w-md"
+        >
+          <div className="space-y-4">
+            {/* Step 1: Period selector */}
+            <div>
+              <div className="mb-2 flex items-center gap-1.5 text-sm font-bold text-[#404943]">
+                <CalendarDays className="h-4 w-4 text-[#006B47]" />
+                <span>কত দিনের লেনদেন পাঠাবেন?</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {STATEMENT_PERIOD_OPTIONS.map((opt) => {
+                  const active = sharePeriod === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      data-testid={`share-period-${opt.key}`}
+                      onClick={() => {
+                        setSharePeriod(opt.key);
+                        setShareNotice(null);
+                      }}
+                      className={`min-h-[42px] rounded-2xl border px-3 py-2 text-left text-sm font-bold transition-colors ${
+                        active
+                          ? 'border-[#006B47] bg-[#CBEAD6] text-[#002114]'
+                          : 'border-[#DCE7DF] bg-[#F5FAF6] text-[#171D19] hover:bg-[#ECF3ED]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-        {/* 3 KPI Summary Cards */}
-        <div className="grid grid-cols-3 gap-3 sm:gap-4">
-          <div className="rounded-[24px] bg-[#FFFFFF] p-4 sm:p-5 shadow-xs ring-1 ring-[#DCE7DF]/80 min-w-0">
-            <div className="text-xs sm:text-sm font-semibold text-[#404943] truncate">মোট বিল</div>
-            <div className="mt-1.5 text-base sm:text-2xl font-bold font-mono-num text-[#171D19] truncate">
-              {formatBDT(activeShopSummary.totalBilled, numeralMode)}
-            </div>
-            <div className="mt-1 text-xs sm:text-[13px] text-[#404943] font-mono-num">
-              {formatCount(activeShopSummary.totalBoxes, numeralMode)} বক্স
+            {/* Live Period Preview Summary */}
+            {shareStatementPreview && (
+              <div className="rounded-2xl border border-[#DCE7DF] bg-[#F8FAF9] p-3.5 text-sm space-y-1.5">
+                <div className="flex items-center justify-between text-[#404943]">
+                  <span>নির্বাচিত সময়ে লেনদেন</span>
+                  <span className="font-bold font-mono-num text-[#171D19]">
+                    {formatCount(shareStatementPreview.rows.length, numeralMode)} টি
+                  </span>
+                </div>
+                {sharePeriod !== 'all' && (
+                  <div className="flex items-center justify-between text-[#404943]">
+                    <span>পূর্বের বাকি (আগের জের)</span>
+                    <span className="font-bold font-mono-num text-[#171D19]">
+                      {formatBDT(shareStatementPreview.openingDue, numeralMode)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between border-t border-[#DCE7DF] pt-1.5 font-bold">
+                  <span className="text-[#171D19]">বর্তমান মোট বাকি</span>
+                  <span
+                    className={`font-mono-num ${
+                      shareStatementPreview.closingDue > 0 ? 'text-[#BA1A1A]' : 'text-[#006B47]'
+                    }`}
+                  >
+                    {formatBDT(shareStatementPreview.closingDue, numeralMode)}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {shareNotice && (
+              <div
+                role="status"
+                className={`flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-sm font-semibold ${
+                  shareNotice.type === 'ok'
+                    ? 'bg-[#CBEAD6] text-[#002114]'
+                    : 'bg-[#FFDAD6] text-[#410002]'
+                }`}
+              >
+                {shareNotice.type === 'ok' && (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-[#006B47]" />
+                )}
+                <span>{shareNotice.text}</span>
+              </div>
+            )}
+
+            {/* Step 2: Share Format Actions */}
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={shareBusy !== null}
+                data-testid="share-statement-png-btn"
+                onClick={() => void handleShareStatementPng(liveLedgerShop)}
+                className="flex w-full min-h-[48px] items-center justify-center gap-2 rounded-full bg-[#006B47] px-5 py-2.5 text-[15px] font-bold text-white transition-colors hover:bg-[#005739] disabled:opacity-60"
+              >
+                <ImageIcon className="h-4 w-4 shrink-0" />
+                {shareBusy === 'png' ? 'ছবি তৈরি হচ্ছে...' : 'ছবি হিসেবে শেয়ার (PNG)'}
+              </button>
+
+              <button
+                type="button"
+                disabled={shareBusy !== null}
+                data-testid="share-statement-pdf-btn"
+                onClick={() => void handleShareStatementPdf(liveLedgerShop)}
+                className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-full bg-[#CBEAD6] px-5 py-2.5 text-[15px] font-bold text-[#002114] transition-colors hover:bg-[#B4DFC4] disabled:opacity-60"
+              >
+                <Share2 className="h-4 w-4 shrink-0" />
+                {shareBusy === 'pdf' ? 'PDF তৈরি হচ্ছে...' : 'PDF সরাসরি শেয়ার'}
+              </button>
+
+              <button
+                type="button"
+                disabled={shareBusy !== null}
+                onClick={() => void handlePrintShopStatement(liveLedgerShop)}
+                className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#ECF3ED] px-5 py-2 text-sm font-semibold text-[#171D19] transition-colors hover:bg-[#D7E7DC] disabled:opacity-60"
+              >
+                <Printer className="h-4 w-4 shrink-0" />
+                {shareBusy === 'print' ? 'প্রিন্ট খুলছে...' : 'প্রিন্ট / PDF সেভ'}
+              </button>
             </div>
           </div>
-          <div className="rounded-[24px] bg-[#CBEAD6]/70 p-4 sm:p-5 min-w-0">
-            <div className="text-xs sm:text-sm font-semibold text-[#002114] truncate">মোট জমা</div>
-            <div className="mt-1.5 text-base sm:text-2xl font-bold font-mono-num text-[#006B47] truncate">
-              {formatBDT(activeShopSummary.totalPaid, numeralMode)}
-            </div>
-            <div className="mt-1 text-xs sm:text-[13px] text-[#002114]/80 font-mono-num">
-              {formatCount(activeShopSummary.paymentCount, numeralMode)} আদায়
-            </div>
-          </div>
-          <div
-            className={`rounded-[24px] p-4 sm:p-5 min-w-0 ${
-              activeShopSummary.totalDue > 0 ? 'bg-[#FFDAD6]/80' : 'bg-[#E2EDE5]'
-            }`}
-          >
-            <div className="text-xs sm:text-sm font-semibold text-[#404943] truncate">বর্তমান বাকি</div>
-            <div
-              className={`mt-1.5 text-base sm:text-2xl font-bold font-mono-num truncate ${
-                activeShopSummary.totalDue > 0 ? 'text-[#BA1A1A]' : 'text-[#006B47]'
-              }`}
-            >
-              {formatBDT(activeShopSummary.totalDue, numeralMode)}
-            </div>
-            <div className="mt-1 text-xs sm:text-[13px] text-[#404943] font-mono-num">
-              {formatCount(activeShopSummary.invoiceCount, numeralMode)} চালান
-            </div>
-          </div>
-        </div>
+        </ModalShell>
 
         {/* Material 3 Segmented Report Tabs */}
         <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 rounded-full bg-[#E2EDE5] p-1">
