@@ -557,3 +557,308 @@ export function getCachedReceiptPng(sale: SaleRecord): Promise<RenderedReceiptRe
   receiptRenderCache.set(cacheKey, promise);
   return promise;
 }
+
+export interface PaymentReceiptBalances {
+  previousDue: number;
+  paidAmount: number;
+  remainingDue: number;
+}
+
+const PAYMENT_METHOD_LABELS: Record<PaymentRecord['method'], string> = {
+  Cash: 'নগদ (Cash)',
+  bKash: 'বিকাশ (bKash)',
+  Nagad: 'নগদ (Nagad)',
+  Bank: 'ব্যাংক (Bank)',
+};
+
+export function formatPaymentMethodBn(method: PaymentRecord['method']): string {
+  return PAYMENT_METHOD_LABELS[method] || method;
+}
+
+export function buildPaymentReceiptFileName(payment: PaymentRecord): string {
+  const safeNo = (payment.receiptNo || 'payment').replace(/[^a-zA-Z0-9_-]/g, '-');
+  return `ibn-sina-payment-${safeNo}.png`;
+}
+
+export function computePaymentReceiptBalances(
+  payment: PaymentRecord,
+  sales: SaleRecord[],
+  payments: PaymentRecord[],
+): PaymentReceiptBalances {
+  const hasPayment = payments.some((p) => p.id === payment.id);
+  const effectivePayments = hasPayment ? payments : [payment, ...payments];
+  const rows = buildShopLedgerRows(payment.shopId, sales, effectivePayments);
+  const matchingRow = rows.find((row) => row.kind === 'payment' && row.id === payment.id);
+  const remainingDue = matchingRow ? Math.max(0, Math.round(matchingRow.runningDue * 100) / 100) : 0;
+  const paidAmount = Math.max(0, Math.round(payment.amount * 100) / 100);
+  const previousDue = Math.round((remainingDue + paidAmount) * 100) / 100;
+  return {
+    previousDue,
+    paidAmount,
+    remainingDue,
+  };
+}
+
+export function buildPaymentReceiptSummaryText(
+  payment: PaymentRecord,
+  balances: PaymentReceiptBalances,
+): string {
+  const lines = [
+    'ব্যক্তিগত টালিখাতা — টাকা আদায় রসিদ',
+    `দোকান: ${payment.shopName}`,
+    `রসিদ নং: ${payment.receiptNo}`,
+    `তারিখ ও সময়: ${formatDateTimeBn(payment.date)}`,
+    `মাধ্যম: ${formatPaymentMethodBn(payment.method)}`,
+    '--------------------------------',
+    `আগের মোট বাকি: ${formatBDT(balances.previousDue)}`,
+    `আজকের জমা / আদায়: -${formatBDT(balances.paidAmount)}`,
+    `বর্তমান অবশিষ্ট বাকি: ${formatBDT(balances.remainingDue)}`,
+  ];
+  if (payment.note) {
+    lines.push(`মন্তব্য: ${payment.note}`);
+  }
+  return lines.join('\n');
+}
+
+export function buildPrintablePaymentReceiptHtml(
+  payment: PaymentRecord,
+  balances: PaymentReceiptBalances,
+  shop?: Shopkeeper | null,
+): string {
+  const fontFamily = getActiveFontOption().fontFamily;
+  const shopSub = [shop?.area, shop?.phone].filter(Boolean).join(' · ');
+
+  return `<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <title>টাকা আদায় রসিদ - ${escapeHtml(payment.receiptNo)}</title>
+  <style>
+    body { font-family: ${fontFamily}; color: #0f172a; margin: 24px; max-width: 560px; }
+    .header { border-bottom: 2px solid #059669; padding-bottom: 12px; margin-bottom: 18px; }
+    .brand { font-size: 12px; font-weight: 700; color: #047857; letter-spacing: 0.4px; }
+    .shop { font-size: 22px; font-weight: 700; margin: 4px 0; }
+    .meta { font-size: 13px; color: #475569; }
+    .box { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 16px; }
+    .row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; font-size: 15px; }
+    .row.paid { color: #047857; font-weight: 700; }
+    .row.rem { border-top: 1px solid #cbd5e1; margin-top: 8px; padding-top: 12px; font-size: 18px; font-weight: 700; color: ${balances.remainingDue > 0 ? '#dc2626' : '#047857'}; }
+    .note { margin-top: 14px; font-size: 13px; color: #475569; background: #f8fafc; padding: 10px 12px; border-radius: 8px; }
+    .footer { margin-top: 20px; font-size: 11px; color: #64748b; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">ব্যক্তিগত টালিখাতা · টাকা আদায় রসিদ</div>
+    <div class="shop">${escapeHtml(payment.shopName)}</div>
+    ${shopSub ? `<div class="meta">${escapeHtml(shopSub)}</div>` : ''}
+    <div class="meta">রসিদ নং: ${escapeHtml(payment.receiptNo)} · ${escapeHtml(formatDateTimeBn(payment.date))} · ${escapeHtml(formatPaymentMethodBn(payment.method))}</div>
+  </div>
+  <div class="box">
+    <div class="row"><span>আগের মোট বাকি</span><span>${escapeHtml(formatBDT(balances.previousDue))}</span></div>
+    <div class="row paid"><span>আজকের জমা / আদায়</span><span>-${escapeHtml(formatBDT(balances.paidAmount))}</span></div>
+    <div class="row rem"><span>${balances.remainingDue > 0 ? 'বর্তমান অবশিষ্ট বাকি' : 'হিসাব পরিশোধিত'}</span><span>${escapeHtml(formatBDT(balances.remainingDue))}</span></div>
+  </div>
+  ${payment.note ? `<div class="note"><strong>মন্তব্য:</strong> ${escapeHtml(payment.note)}</div>` : ''}
+  <div class="footer">ব্যক্তিগত টালিখাতা অ্যাপ থেকে তৈরি ডিজিটাল টাকা আদায় রসিদ</div>
+</body>
+</html>`;
+}
+
+export async function renderPaymentReceiptPng(
+  payment: PaymentRecord,
+  balances: PaymentReceiptBalances,
+  shop?: Shopkeeper | null,
+): Promise<RenderedReceiptResult> {
+  if (typeof document !== 'undefined' && 'fonts' in document) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // Proceed with fallback fonts
+    }
+  }
+
+  const width = 820;
+  const padding = 44;
+  const hasNote = Boolean(payment.note?.trim());
+  const height = hasNote ? 660 : 590;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas 2D context unavailable');
+  }
+
+  const fontFamily = getActiveFontOption().canvasFont;
+
+  // White card background
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+
+  // Top Emerald Accent Banner
+  const bannerHeight = 148;
+  drawRoundedRect(ctx, padding, padding, width - padding * 2, bannerHeight, 20);
+  ctx.fillStyle = '#006B47';
+  ctx.fill();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#CBEAD6';
+  ctx.font = `600 18px ${fontFamily}`;
+  ctx.fillText('ব্যক্তিগত টালিখাতা · টাকা আদায় রসিদ (Money Receipt)', padding + 28, padding + 42);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `700 32px ${fontFamily}`;
+  const shopTitle = payment.shopName.length > 30 ? `${payment.shopName.slice(0, 28)}…` : payment.shopName;
+  ctx.fillText(shopTitle, padding + 28, padding + 88);
+
+  const metaParts = [
+    `রসিদ নং: ${payment.receiptNo}`,
+    `তারিখ: ${formatDateTimeBn(payment.date)}`,
+  ];
+  if (shop?.area) metaParts.push(shop.area);
+  ctx.fillStyle = '#ECFDF5';
+  ctx.font = `500 17px ${fontFamily}`;
+  ctx.fillText(metaParts.join('   |   '), padding + 28, padding + 124);
+
+  // Payment method pill row
+  let cursorY = padding + bannerHeight + 28;
+  drawRoundedRect(ctx, padding, cursorY, width - padding * 2, 56, 14);
+  ctx.fillStyle = '#ECF3ED';
+  ctx.fill();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#404943';
+  ctx.font = `600 18px ${fontFamily}`;
+  ctx.fillText('টাকা গ্রহণের মাধ্যম', padding + 22, cursorY + 35);
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#002114';
+  ctx.font = `700 19px ${fontFamily}`;
+  ctx.fillText(formatPaymentMethodBn(payment.method), width - padding - 22, cursorY + 35);
+
+  // Main Balance Breakdown Box
+  cursorY += 76;
+  const boxHeight = 220;
+  drawRoundedRect(ctx, padding, cursorY, width - padding * 2, boxHeight, 18);
+  ctx.fillStyle = '#F8FAF9';
+  ctx.fill();
+  ctx.strokeStyle = '#DCE7DF';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Row 1: Previous Due
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#404943';
+  ctx.font = `600 20px ${fontFamily}`;
+  ctx.fillText('আগের মোট বাকি', padding + 28, cursorY + 48);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#171D19';
+  ctx.font = `700 22px ${fontFamily}`;
+  ctx.fillText(formatBDT(balances.previousDue), width - padding - 28, cursorY + 48);
+
+  // Row 2: Paid Today
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#006B47';
+  ctx.font = `700 21px ${fontFamily}`;
+  ctx.fillText('আজকের জমা / আদায়', padding + 28, cursorY + 100);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#006B47';
+  ctx.font = `700 26px ${fontFamily}`;
+  ctx.fillText(`-${formatBDT(balances.paidAmount)}`, width - padding - 28, cursorY + 100);
+
+  // Divider inside box
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(padding + 24, cursorY + 128);
+  ctx.lineTo(width - padding - 24, cursorY + 128);
+  ctx.stroke();
+
+  // Row 3: Remaining Due (Highlighted)
+  const isCleared = balances.remainingDue <= 0;
+  drawRoundedRect(ctx, padding + 18, cursorY + 144, width - padding * 2 - 36, 58, 12);
+  ctx.fillStyle = isCleared ? '#CBEAD6' : '#FFDAD6';
+  ctx.fill();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = isCleared ? '#002114' : '#410002';
+  ctx.font = `700 22px ${fontFamily}`;
+  ctx.fillText(
+    isCleared ? 'বর্তমান বাকি (পরিশোধিত)' : 'বর্তমান অবশিষ্ট বাকি',
+    padding + 36,
+    cursorY + 181,
+  );
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = isCleared ? '#006B47' : '#BA1A1A';
+  ctx.font = `700 28px ${fontFamily}`;
+  ctx.fillText(formatBDT(balances.remainingDue), width - padding - 36, cursorY + 182);
+
+  // Optional Note
+  if (hasNote && payment.note) {
+    cursorY += boxHeight + 22;
+    drawRoundedRect(ctx, padding, cursorY, width - padding * 2, 54, 12);
+    ctx.fillStyle = '#F5FAF6';
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#404943';
+    ctx.font = `600 17px ${fontFamily}`;
+    const trimmed = payment.note.trim();
+    const displayNote = trimmed.length > 62 ? `${trimmed.slice(0, 60)}…` : trimmed;
+    ctx.fillText(`মন্তব্য: ${displayNote}`, padding + 20, cursorY + 34);
+  }
+
+  // Footer
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#707972';
+  ctx.font = `500 15px ${fontFamily}`;
+  ctx.fillText(
+    'ব্যক্তিগত টালিখাতা অ্যাপ থেকে তৈরি ডিজিটাল টাকা আদায় রসিদ',
+    width / 2,
+    height - 26,
+  );
+
+  const dataUrl = canvas.toDataURL('image/png');
+  const base64 = dataUrl.split(',')[1] || '';
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: 'image/png' });
+
+  return {
+    blob,
+    base64,
+    dataUrl,
+    fileName: buildPaymentReceiptFileName(payment),
+  };
+}
+
+const paymentReceiptRenderCache = new Map<string, Promise<RenderedReceiptResult>>();
+
+export function getCachedPaymentReceiptPng(
+  payment: PaymentRecord,
+  balances: PaymentReceiptBalances,
+  shop?: Shopkeeper | null,
+): Promise<RenderedReceiptResult> {
+  const fontId = getActiveFontOption().id;
+  const numeralMode = getActiveNumeralMode();
+  const cacheKey = `${payment.id}:${payment.date}:${payment.shopName}:${payment.amount}:${payment.method}:${payment.note ?? ''}:${balances.previousDue}:${balances.remainingDue}:${shop?.area ?? ''}:${fontId}:${numeralMode}`;
+  const cached = paymentReceiptRenderCache.get(cacheKey);
+  if (cached) return cached;
+
+  if (paymentReceiptRenderCache.size >= 12) {
+    const firstKey = paymentReceiptRenderCache.keys().next().value;
+    if (firstKey) paymentReceiptRenderCache.delete(firstKey);
+  }
+
+  const promise = renderPaymentReceiptPng(payment, balances, shop).catch((err) => {
+    paymentReceiptRenderCache.delete(cacheKey);
+    throw err;
+  });
+  paymentReceiptRenderCache.set(cacheKey, promise);
+  return promise;
+}

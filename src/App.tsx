@@ -27,6 +27,7 @@ import {
   AddShopModal,
   CollectPaymentModal,
   InvoiceDetailModal,
+  PaymentReceiptModal,
   ProductFormModal,
 } from './components/Modals';
 import { NewSaleView } from './components/NewSaleView';
@@ -58,6 +59,7 @@ import {
   saveAndApplyAppFont,
   type AppFontId,
 } from './utils/fontPreferences';
+import { computePaymentReceiptBalances } from './utils/receiptGenerator';
 import { parseReleaseChangelog } from './utils/updater';
 
 declare global {
@@ -91,6 +93,7 @@ function AppContent() {
   }>({ open: false, editing: null });
   const [collectTarget, setCollectTarget] = useState<{ shop: Shopkeeper; due: number } | null>(null);
   const [detailSale, setDetailSale] = useState<SaleRecord | null>(null);
+  const [detailPayment, setDetailPayment] = useState<PaymentRecord | null>(null);
   const [editingSale, setEditingSale] = useState<SaleRecord | null>(null);
   const [editingPayment, setEditingPayment] = useState<PaymentRecord | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
@@ -210,6 +213,8 @@ function AppContent() {
       setEditingPayment(null);
     } else if (detailSale) {
       setDetailSale(null);
+    } else if (detailPayment) {
+      setDetailPayment(null);
     } else if (collectTarget) {
       setCollectTarget(null);
     } else if (shopModalState.open) {
@@ -237,6 +242,7 @@ function AppContent() {
       editingSale ||
         editingPayment ||
         detailSale ||
+        detailPayment ||
         collectTarget ||
         shopModalState.open ||
         productModalState.open ||
@@ -646,6 +652,7 @@ function AppContent() {
             onCollectDue={(shop, due) => setCollectTarget({ shop, due })}
             onOpenShopLedger={(shop) => handleOpenShopLedger(shop, 'dashboard')}
             onOpenSaleDetail={(sale) => setDetailSale(sale)}
+            onOpenPaymentReceipt={(payment) => setDetailPayment(payment)}
             onOpenAllReports={() => handleSelectNav('reports')}
             onOpenDueList={() => handleSelectNav('due')}
           />
@@ -688,6 +695,7 @@ function AppContent() {
             onStartNewSale={openNewSale}
             onCollectDue={(shop, due) => setCollectTarget({ shop, due })}
             onOpenSaleDetail={(sale) => setDetailSale(sale)}
+            onOpenPaymentReceipt={(payment) => setDetailPayment(payment)}
             onEditSale={(sale) => setEditingSale(sale)}
             onEditPayment={(payment) => setEditingPayment(payment)}
           />
@@ -721,6 +729,7 @@ function AppContent() {
             appVersionCode={updater.installedCode}
             onOpenUpdateManager={() => setUpdateModalOpen(true)}
             onOpenSaleDetail={(sale) => setDetailSale(sale)}
+            onOpenPaymentReceipt={(payment) => setDetailPayment(payment)}
             onEditSale={(sale) => setEditingSale(sale)}
             onEditPayment={(payment) => setEditingPayment(payment)}
             onDeleteSale={store.deleteSale}
@@ -783,13 +792,30 @@ function AppContent() {
         shop={collectTarget?.shop ?? null}
         currentDue={collectTarget?.due ?? 0}
         onClose={() => setCollectTarget(null)}
-        onCollect={(data) => store.recordPayment(data)}
+        onCollect={(data) => {
+          const created = store.recordPayment(data);
+          if (created) {
+            setDetailPayment(created);
+          }
+        }}
       />
 
       <InvoiceDetailModal
         sale={detailSale}
         onClose={() => setDetailSale(null)}
         onEditSale={(sale) => setEditingSale(sale)}
+      />
+
+      <PaymentReceiptModal
+        payment={detailPayment}
+        balances={
+          detailPayment
+            ? computePaymentReceiptBalances(detailPayment, store.sales, store.payments)
+            : null
+        }
+        shop={detailPayment ? store.shops.find((s) => s.id === detailPayment.shopId) ?? null : null}
+        onClose={() => setDetailPayment(null)}
+        onEditPayment={(payment) => setEditingPayment(payment)}
       />
 
       <EditSaleModal
@@ -808,7 +834,13 @@ function AppContent() {
       <EditPaymentModal
         payment={editingPayment}
         onClose={() => setEditingPayment(null)}
-        onSave={(paymentId, data) => store.updatePayment(paymentId, data)}
+        onSave={(paymentId, data) => {
+          const res = store.updatePayment(paymentId, data);
+          if (res.ok && detailPayment?.id === res.payment.id) {
+            setDetailPayment(res.payment);
+          }
+          return res;
+        }}
       />
 
       <ProductFormModal

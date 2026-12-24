@@ -24,6 +24,7 @@ interface ReportsViewProps {
   appVersionCode: number;
   onOpenUpdateManager: () => void;
   onOpenSaleDetail: (sale: SaleRecord) => void;
+  onOpenPaymentReceipt: (payment: PaymentRecord) => void;
   onEditSale: (sale: SaleRecord) => void;
   onEditPayment: (payment: PaymentRecord) => void;
   onDeleteSale: (saleId: string) => void;
@@ -40,6 +41,7 @@ export function ReportsView({
   appVersionCode,
   onOpenUpdateManager,
   onOpenSaleDetail,
+  onOpenPaymentReceipt,
   onEditSale,
   onEditPayment,
   onDeleteSale,
@@ -339,7 +341,7 @@ export function ReportsView({
                         </span>
                       )}
                     </div>
-                    {entry.sale && (
+                    {entry.sale ? (
                       <button
                         type="button"
                         onClick={() => onOpenSaleDetail(entry.sale!)}
@@ -347,6 +349,16 @@ export function ReportsView({
                       >
                         রসিদ দেখুন
                       </button>
+                    ) : (
+                      entry.payment && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPaymentReceipt(entry.payment!)}
+                          className="min-h-[34px] rounded-full bg-[#CBEAD6] px-3 py-1 text-xs font-bold text-[#002114] hover:bg-[#B4DFC4] whitespace-nowrap shrink-0"
+                        >
+                          রসিদ দেখুন
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
@@ -392,7 +404,7 @@ export function ReportsView({
                       </td>
                       <td className="px-6 py-4 text-right">
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          {entry.sale && (
+                          {entry.sale ? (
                             <button
                               type="button"
                               onClick={() => onOpenSaleDetail(entry.sale!)}
@@ -400,6 +412,16 @@ export function ReportsView({
                             >
                               রসিদ দেখুন
                             </button>
+                          ) : (
+                            entry.payment && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenPaymentReceipt(entry.payment!)}
+                                className="min-h-[36px] rounded-full bg-[#CBEAD6] px-3.5 py-1 text-xs font-bold text-[#002114] hover:bg-[#B4DFC4] whitespace-nowrap"
+                              >
+                                রসিদ দেখুন
+                              </button>
+                            )
                           )}
                           <button
                             type="button"

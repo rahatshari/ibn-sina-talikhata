@@ -1212,10 +1212,10 @@ export function useTallyStore() {
       date?: string;
     }) => {
       const safeAmount = roundCurrency(Math.max(0, Math.min(10000000, input.amount)));
-      if (safeAmount <= 0) return;
+      if (safeAmount <= 0) return null;
 
       const shop = activeState.shops.find((s) => s.id === input.shopId);
-      if (!shop) return;
+      if (!shop) return null;
 
       const id = sanitizeId(`pay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
       const trimmedNote = input.note ? clampStr(input.note, 300) : '';
@@ -1265,6 +1265,8 @@ export function useTallyStore() {
           payments: [payment, ...prev.payments],
         }));
       }
+
+      return payment;
     },
     [firebaseUser, user, activeState.shops, activeState.payments, appendFallbackOp],
   );

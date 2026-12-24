@@ -31,6 +31,7 @@ interface ShopkeepersViewProps {
   onStartNewSale: (shopId: string) => void;
   onCollectDue: (shop: Shopkeeper, currentDue: number) => void;
   onOpenSaleDetail: (sale: SaleRecord) => void;
+  onOpenPaymentReceipt: (payment: PaymentRecord) => void;
   onEditSale: (sale: SaleRecord) => void;
   onEditPayment: (payment: PaymentRecord) => void;
 }
@@ -46,6 +47,7 @@ export function ShopkeepersView({
   onStartNewSale,
   onCollectDue,
   onOpenSaleDetail,
+  onOpenPaymentReceipt,
   onEditSale,
   onEditPayment,
 }: ShopkeepersViewProps) {
@@ -323,6 +325,14 @@ export function ShopkeepersView({
                           >
                             {row.code}
                           </button>
+                        ) : matchingPayment ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenPaymentReceipt(matchingPayment)}
+                            className="text-left text-base font-bold font-mono-num text-[#006B47] hover:underline"
+                          >
+                            {row.code}
+                          </button>
                         ) : (
                           <span className="text-base font-bold font-mono-num text-[#171D19]">
                             {row.code}
@@ -346,7 +356,7 @@ export function ShopkeepersView({
                             এডিট
                           </button>
                         )}
-                        {matchingSale && (
+                        {matchingSale ? (
                           <button
                             type="button"
                             onClick={() => onOpenSaleDetail(matchingSale)}
@@ -354,6 +364,16 @@ export function ShopkeepersView({
                           >
                             রসিদ দেখুন
                           </button>
+                        ) : (
+                          matchingPayment && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenPaymentReceipt(matchingPayment)}
+                              className="min-h-[36px] rounded-full bg-[#CBEAD6] px-3 py-1 text-xs font-bold text-[#002114] hover:bg-[#B4DFC4] whitespace-nowrap"
+                            >
+                              রসিদ দেখুন
+                            </button>
+                          )
                         )}
                       </div>
                     </div>
@@ -439,21 +459,32 @@ export function ShopkeepersView({
                           {formatBDT(row.runningDue, numeralMode)}
                         </td>
                         <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                          {(matchingSale || matchingPayment) && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                matchingSale
-                                  ? onEditSale(matchingSale)
-                                  : matchingPayment && onEditPayment(matchingPayment)
-                              }
-                              aria-label={`এডিট করুন: ${row.code}`}
-                              className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[#ECF3ED] px-3 py-1 text-xs font-bold text-[#171D19] hover:bg-[#D7E7DC]"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                              এডিট
-                            </button>
-                          )}
+                          <div className="inline-flex items-center gap-1.5">
+                            {matchingPayment && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenPaymentReceipt(matchingPayment)}
+                                className="min-h-[36px] rounded-full bg-[#CBEAD6] px-3 py-1 text-xs font-bold text-[#002114] hover:bg-[#B4DFC4]"
+                              >
+                                রসিদ দেখুন
+                              </button>
+                            )}
+                            {(matchingSale || matchingPayment) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  matchingSale
+                                    ? onEditSale(matchingSale)
+                                    : matchingPayment && onEditPayment(matchingPayment)
+                                }
+                                aria-label={`এডিট করুন: ${row.code}`}
+                                className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[#ECF3ED] px-3 py-1 text-xs font-bold text-[#171D19] hover:bg-[#D7E7DC]"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                                এডিট
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -527,10 +558,17 @@ export function ShopkeepersView({
                         {entry.payment.note ? ` · ${entry.payment.note}` : ''}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2.5 shrink-0">
+                    <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
                       <div className="text-base font-bold font-mono-num text-[#006B47]">
                         +{formatBDT(entry.payment.amount, numeralMode)}
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenPaymentReceipt(entry.payment!)}
+                        className="min-h-[36px] rounded-full bg-[#CBEAD6] px-3 py-1 text-xs font-bold text-[#002114] hover:bg-[#B4DFC4] whitespace-nowrap"
+                      >
+                        রসিদ দেখুন
+                      </button>
                       <button
                         type="button"
                         onClick={() => onEditPayment(entry.payment!)}

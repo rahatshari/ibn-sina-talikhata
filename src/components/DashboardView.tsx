@@ -23,6 +23,7 @@ interface DashboardViewProps {
   onCollectDue: (shop: Shopkeeper, currentDue: number) => void;
   onOpenShopLedger: (shop: Shopkeeper) => void;
   onOpenSaleDetail: (sale: SaleRecord) => void;
+  onOpenPaymentReceipt: (payment: PaymentRecord) => void;
   onOpenAllReports: () => void;
   onOpenDueList: () => void;
 }
@@ -37,6 +38,7 @@ export function DashboardView({
   onCollectDue,
   onOpenShopLedger,
   onOpenSaleDetail,
+  onOpenPaymentReceipt,
   onOpenAllReports,
   onOpenDueList,
 }: DashboardViewProps) {
@@ -67,6 +69,7 @@ export function DashboardView({
       paid: s.paidAmount,
       due: s.dueAmount,
       sale: s,
+      payment: null as PaymentRecord | null,
     })),
     ...payments.map((p) => ({
       type: 'payment' as const,
@@ -78,7 +81,8 @@ export function DashboardView({
       amount: p.amount,
       paid: p.amount,
       due: 0,
-      sale: null,
+      sale: null as SaleRecord | null,
+      payment: p,
     })),
   ]
     .sort((a, b) => b.date.localeCompare(a.date))
@@ -284,6 +288,14 @@ export function DashboardView({
                         <button
                           type="button"
                           onClick={() => onOpenSaleDetail(entry.sale!)}
+                          className="truncate text-base font-bold text-[#171D19] hover:text-[#006B47] hover:underline"
+                        >
+                          {entry.title}
+                        </button>
+                      ) : entry.payment ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPaymentReceipt(entry.payment!)}
                           className="truncate text-base font-bold text-[#171D19] hover:text-[#006B47] hover:underline"
                         >
                           {entry.title}

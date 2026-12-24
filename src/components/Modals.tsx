@@ -5,10 +5,15 @@ import type { PaymentRecord, Product, ProductTier, SaleRecord, Shopkeeper } from
 import { formatBDT, formatCount, formatDateTimeBn } from '../utils/ledger';
 import { useNumeralMode } from '../utils/NumeralContext';
 import {
+  buildPaymentReceiptSummaryText,
+  buildPrintablePaymentReceiptHtml,
   buildPrintableReceiptHtml,
   buildReceiptSummaryText,
+  formatPaymentMethodBn,
+  getCachedPaymentReceiptPng,
   getCachedReceiptPng,
   printHtmlInBrowser,
+  type PaymentReceiptBalances,
 } from '../utils/receiptGenerator';
 import { M3SelectPopup } from './M3SelectPopup';
 
@@ -677,6 +682,299 @@ export function InvoiceDetailModal({ sale, onClose, onEditSale }: InvoiceDetailM
             </div>
           </div>
         </div>
+      </div>
+    </ModalShell>
+  );
+}
+
+interface PaymentReceiptModalProps {
+  payment: PaymentRecord | null;
+  balances: PaymentReceiptBalances | null;
+  shop?: Shopkeeper | null;
+  onClose: () => void;
+  onEditPayment?: (payment: PaymentRecord) => void;
+}
+
+export function PaymentReceiptModal({
+  payment,
+  balances,
+  shop,
+  onClose,
+  onEditPayment,
+}: PaymentReceiptModalProps) {
+  const { numeralMode } = useNumeralMode();
+  const [actionBusy, setActionBusy] = useState<'download' | 'share' | 'print' | null>(null);
+  const [actionNotice, setActionNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    setActionNotice(null);
+    setActionBusy(null);
+    if (payment && balances) {
+      void getCachedPaymentReceiptPng(payment, balances, shop).catch(() => {});
+    }
+  }, [payment, balances, shop]);
+
+  if (!payment || !balances) return null;
+
+  const isCleared = balances.remainingDue <= 0;
+
+  const handleDownloadReceipt = async () => {
+    setActionBusy('download');
+    setActionNotice(null);
+    try {
+      const { blob, base64, fileName } = await getCachedPaymentReceiptPng(payment, balances, shop);
+      if (isNativeAndroid()) {
+        await AppUpdater.saveFileToDownloads({
+          base64Data: base64,
+          fileName,
+          mimeType: 'image/png',
+        });
+        setActionNotice({
+          type: 'ok',
+          text: `টাকা আদায় রসিদ ফোনের Downloads ফোল্ডারে সেভ হয়েছে (${fileName})।`,
+        });
+        return;
+      }
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setActionNotice({ type: 'ok', text: `রসিদের ছবি ডাউনলোড হয়েছে (${fileName})।` });
+    } catch (err) {
+      setActionNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'রসিদ ডাউনলোড করা যায়নি। আবার চেষ্টা করুন।',
+      });
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handleShareReceipt = async () => {
+    setActionBusy('share');
+    setActionNotice(null);
+    try {
+      const { blob, base64, fileName } = await getCachedPaymentReceiptPng(payment, balances, shop);
+
+      if (isNativeAndroid()) {
+        await AppUpdater.shareFile({
+          base64Data: base64,
+          fileName,
+          mimeType: 'image/png',
+          title: `টাকা আদায় রসিদ — ${payment.receiptNo}`,
+        });
+        setActionNotice({ type: 'ok', text: 'শেয়ার অপশন খোলা হয়েছে।' });
+        return;
+      }
+
+      const file = new File([blob], fileName, { type: 'image/png' });
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: `টাকা আদায় রসিদ — ${payment.receiptNo}`,
+          });
+          setActionNotice({ type: 'ok', text: 'রসিদের ছবি শেয়ার করা হয়েছে।' });
+          return;
+        }
+        await navigator.share({
+          title: `টাকা আদায় রসিদ — ${payment.receiptNo}`,
+          text: buildPaymentReceiptSummaryText(payment, balances),
+        });
+        setActionNotice({ type: 'ok', text: 'রসিদের তথ্য শেয়ার করা হয়েছে।' });
+        return;
+      }
+
+      // Desktop browser fallback: download PNG image
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setActionNotice({
+        type: 'ok',
+        text: 'রসিদের ছবি ডাউনলোড হয়েছে—এখন যেকোনো অ্যাপে পাঠাতে পারবেন।',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.toLowerCase().includes('abort') || msg.toLowerCase().includes('cancel')) {
+        return;
+      }
+      setActionNotice({
+        type: 'err',
+        text: msg || 'রসিদ শেয়ার করা যায়নি।',
+      });
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const handlePrintReceipt = async () => {
+    setActionBusy('print');
+    setActionNotice(null);
+    try {
+      const html = buildPrintablePaymentReceiptHtml(payment, balances, shop);
+      if (isNativeAndroid()) {
+        await AppUpdater.printHtml({
+          html,
+          jobName: `টাকা আদায় রসিদ ${payment.receiptNo}`,
+        });
+        setActionNotice({ type: 'ok', text: 'অ্যান্ড্রয়েড প্রিন্ট / PDF মেনু খোলা হয়েছে।' });
+        return;
+      }
+      printHtmlInBrowser(html);
+    } catch (err) {
+      setActionNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'প্রিন্ট শুরু করা যায়নি।',
+      });
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  return (
+    <ModalShell
+      open={Boolean(payment)}
+      onClose={onClose}
+      title={`টাকা আদায় রসিদ — ${payment.receiptNo}`}
+      maxWidthClass="max-w-lg"
+    >
+      <div className="space-y-4">
+        {/* Top Banner */}
+        <div className="rounded-[24px] bg-[#006B47] p-5 text-white">
+          <div className="text-xs font-semibold text-[#CBEAD6]">ব্যক্তিগত টালিখাতা · টাকা আদায় রসিদ</div>
+          <div className="mt-1 text-xl font-bold">{payment.shopName}</div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-[#ECFDF5]">
+            <span className="font-mono-num">{payment.receiptNo}</span>
+            <span aria-hidden="true">·</span>
+            <span>{formatDateTimeBn(payment.date, numeralMode)}</span>
+            {shop?.area && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{shop.area}</span>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="no-print flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={actionBusy !== null}
+            onClick={() => void handleShareReceipt()}
+            data-testid="payment-receipt-share-btn"
+            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#006B47] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[#005739] disabled:opacity-60"
+          >
+            <Share2 className="h-4 w-4" />
+            {actionBusy === 'share' ? 'তৈরি হচ্ছে...' : 'ছবি শেয়ার'}
+          </button>
+          <button
+            type="button"
+            disabled={actionBusy !== null}
+            onClick={() => void handleDownloadReceipt()}
+            data-testid="payment-receipt-download-btn"
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#CBEAD6] px-4 py-2 text-sm font-bold text-[#002114] transition-colors hover:bg-[#B4DFC4] disabled:opacity-60"
+          >
+            <Download className="h-4 w-4" />
+            {actionBusy === 'download' ? 'সেভ হচ্ছে...' : 'ডাউনলোড'}
+          </button>
+          <button
+            type="button"
+            disabled={actionBusy !== null}
+            onClick={() => void handlePrintReceipt()}
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#ECF3ED] px-4 py-2 text-sm font-semibold text-[#171D19] transition-colors hover:bg-[#D7E7DC] disabled:opacity-60"
+          >
+            <Printer className="h-4 w-4" />
+            প্রিন্ট
+          </button>
+          {onEditPayment && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onEditPayment(payment);
+              }}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#ECF3ED] px-3.5 py-2 text-sm font-semibold text-[#171D19] transition-colors hover:bg-[#D7E7DC]"
+            >
+              <Pencil className="h-4 w-4" />
+              এডিট
+            </button>
+          )}
+        </div>
+
+        {actionNotice && (
+          <div
+            role="status"
+            className={`no-print flex items-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold ${
+              actionNotice.type === 'ok'
+                ? 'bg-[#CBEAD6] text-[#002114]'
+                : 'bg-[#FFDAD6] text-[#410002]'
+            }`}
+          >
+            {actionNotice.type === 'ok' && <CheckCircle2 className="h-4 w-4 shrink-0 text-[#006B47]" />}
+            <span>{actionNotice.text}</span>
+          </div>
+        )}
+
+        {/* Payment Method */}
+        <div className="flex items-center justify-between rounded-2xl bg-[#ECF3ED]/80 px-4 py-3 text-sm">
+          <span className="font-semibold text-[#404943]">টাকা গ্রহণের মাধ্যম</span>
+          <span className="font-bold text-[#002114]">{formatPaymentMethodBn(payment.method)}</span>
+        </div>
+
+        {/* Balance Breakdown */}
+        <div className="space-y-3 rounded-2xl border border-[#DCE7DF] bg-[#F8FAF9] p-4">
+          <div className="flex items-center justify-between text-[15px]">
+            <span className="font-medium text-[#404943]">আগের মোট বাকি</span>
+            <span className="font-bold font-mono-num text-[#171D19]" data-testid="payment-receipt-prev-due">
+              {formatBDT(balances.previousDue, numeralMode)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-[15px]">
+            <span className="font-bold text-[#006B47]">আজকের জমা / আদায়</span>
+            <span className="text-lg font-bold font-mono-num text-[#006B47]" data-testid="payment-receipt-paid">
+              -{formatBDT(balances.paidAmount, numeralMode)}
+            </span>
+          </div>
+          <div className="border-t border-[#DCE7DF] pt-3">
+            <div
+              className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 ${
+                isCleared ? 'bg-[#CBEAD6] text-[#002114]' : 'bg-[#FFDAD6]/80 text-[#410002]'
+              }`}
+            >
+              <span className="text-[15px] font-bold">
+                {isCleared ? 'বর্তমান বাকি (পরিশোধিত)' : 'বর্তমান অবশিষ্ট বাকি'}
+              </span>
+              <span
+                className={`text-xl font-bold font-mono-num ${
+                  isCleared ? 'text-[#006B47]' : 'text-[#BA1A1A]'
+                }`}
+                data-testid="payment-receipt-remaining-due"
+              >
+                {formatBDT(balances.remainingDue, numeralMode)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {payment.note && (
+          <div className="rounded-2xl bg-[#F5FAF6] px-4 py-3 text-sm text-[#404943]">
+            <span className="font-bold text-[#171D19]">মন্তব্য: </span>
+            {payment.note}
+          </div>
+        )}
       </div>
     </ModalShell>
   );

@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { PaymentRecord, SaleRecord, Shopkeeper } from '../types/tally';
 import {
+  buildPaymentReceiptFileName,
+  buildPrintablePaymentReceiptHtml,
   buildPrintableReceiptHtml,
   buildReceiptFileName,
   buildReceiptSummaryText,
   buildShopLedgerRows,
   buildShopStatementHtml,
+  computePaymentReceiptBalances,
   escapeHtml,
   textToBase64,
 } from './receiptGenerator';
@@ -109,3 +112,24 @@ test('buildShopStatementHtml escapes shop info and includes statement rows', () 
   assert.match(html, /REC-0010/);
   assert.match(html, /চলমান বাকি/);
 });
+
+test('computePaymentReceiptBalances computes previousDue, paidAmount, and remainingDue accurately', () => {
+  const payment = samplePayments[0];
+  const balances = computePaymentReceiptBalances(payment, [sampleSale], samplePayments);
+  assert.equal(balances.previousDue, 364);
+  assert.equal(balances.paidAmount, 200);
+  assert.equal(balances.remainingDue, 164);
+  assert.equal(buildPaymentReceiptFileName(payment), 'ibn-sina-payment-REC-0010.png');
+});
+
+test('buildPrintablePaymentReceiptHtml escapes shop name and shows previous, paid, and remaining due', () => {
+  const payment = samplePayments[0];
+  const balances = computePaymentReceiptBalances(payment, [sampleSale], samplePayments);
+  const html = buildPrintablePaymentReceiptHtml(payment, balances, sampleShop);
+  assert.match(html, /মা মেডিকেল &lt;হল&gt;/);
+  assert.match(html, /REC-0010/);
+  assert.match(html, /আগের মোট বাকি/);
+  assert.match(html, /আজকের জমা \/ আদায়/);
+  assert.match(html, /বর্তমান অবশিষ্ট বাকি/);
+});
+
